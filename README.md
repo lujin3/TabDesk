@@ -71,6 +71,17 @@
 - 中文字体：egui 默认字体没有中文字形，启动时尝试加载系统 CJK 字体
   （Windows 微软雅黑 / macOS PingFang / Linux Noto Sans CJK 等）。
 
+## 下载
+
+| 平台 | 文件 |
+| --- | --- |
+| Windows x64 · 安装版 | `TabDesk-<版本>-windows-x64.msi` |
+| Windows x64 · 免安装版 | `TabDesk-<版本>-windows-x64.exe` |
+| Debian / Ubuntu x64 | `TabDesk-<版本>-linux-x64.deb` |
+
+免安装版配置保存在系统配置目录；exe 旁放一个 `portable.txt`
+则配置保存在 exe 同目录。记住的密码存在系统钥匙串，不随目录走。
+
 ## 运行
 
 需要 Rust 1.94+（IronRDP 0.19 的 MSRV）。
@@ -79,9 +90,10 @@
 cargo run
 ```
 
-首次运行连接列表为空：点左上角「＋ 新增」填主机、用户名等保存，
-选中后点「连接」（或双击），输入密码即可打开远程桌面标签；
-勾选「记住密码」后下次直接打开。点击画面进入键盘/鼠标捕获，
-按 Esc 退出捕获；Ctrl+Alt+Enter 切换全屏。
+首次运行连接列表为空：点顶部「＋」打开连接页，点「新增连接」
+填主机、用户名等保存；点卡片即可打开远程桌面标签，勾选
+「记住密码」后下次直接打开。顶部 tab 切换多个桌面，tab 上的
+× 断开。点击画面进入键盘/鼠标捕获，按 Esc 退出捕获；
+Ctrl+Alt+Enter 切换全屏，Ctrl+Alt+End 给远程端发 Ctrl+Alt+Del。
 
 日志：`RUST_LOG=tabdesk=debug cargo run`。
