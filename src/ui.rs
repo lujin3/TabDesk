@@ -692,14 +692,6 @@ fn desktop(app: &mut App, ui: &mut egui::Ui) {
             egui::Color32::WHITE,
         );
     }
-    if app.captured {
-        painter.rect_stroke(
-            image_rect,
-            0.0,
-            egui::Stroke::new(2.0, PRIMARY),
-            egui::StrokeKind::Inside,
-        );
-    }
     // 已断开/失败时在画面上盖一层状态提示（最后一帧保留在下面）。
     let status = session.status();
     if status.is_terminal() {
@@ -717,30 +709,6 @@ fn desktop(app: &mut App, ui: &mut egui::Ui) {
         );
         return;
     }
-    // 捕获提示浮层 pill（不占顶栏）。
-    let (hint, hint_color) = if app.captured {
-        ("已捕获键盘鼠标 · Esc 退出", TEXT)
-    } else {
-        ("点击画面进入捕获", MUTED)
-    };
-    let font = egui::FontId::proportional(12.5);
-    let galley = painter.layout_no_wrap(hint.to_owned(), font.clone(), hint_color);
-    let pill = egui::Rect::from_center_size(
-        egui::pos2(rect.center().x, rect.min.y + 26.0),
-        galley.size() + egui::vec2(28.0, 12.0),
-    );
-    painter.rect_filled(
-        pill,
-        pill.height() / 2.0,
-        egui::Color32::from_rgba_unmultiplied(0x0a, 0x0e, 0x16, 0xd8),
-    );
-    painter.rect_stroke(
-        pill,
-        pill.height() / 2.0,
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(0x35, 0x50, 0x7e)),
-        egui::StrokeKind::Inside,
-    );
-    painter.galley(pill.center() - galley.size() / 2.0, galley, hint_color);
 }
 
 fn field(ui: &mut egui::Ui, label: &str, value: &mut String) {
