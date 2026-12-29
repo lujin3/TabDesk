@@ -315,7 +315,7 @@ impl Runner {
         let ctx = self.egui_ctx.clone();
         let wake = Arc::clone(&self.wake);
         let app = &mut self.app;
-        let full_output = ctx.run_ui(raw_input, |ui| {
+        let mut full_output = ctx.run_ui(raw_input, |ui| {
             ui::show(app, ui, &wake);
         });
         egui_state.handle_platform_output(&window, full_output.platform_output);
@@ -327,10 +327,11 @@ impl Runner {
             pixels_per_point,
         };
 
-        for (id, deltas) in &full_output.textures_delta.set {
-            for delta in deltas {
+        // 必须 drain：TexturesDelta 在 debug 下 drop 时断言已全部处理。
+        for (id, deltas) in full_output.textures_delta.set.drain() {
+            for delta in &deltas {
                 gfx.renderer
-                    .update_texture(&gfx.device, &gfx.queue, *id, delta);
+                    .update_texture(&gfx.device, &gfx.queue, id, delta);
             }
         }
 
@@ -353,9 +354,17 @@ impl Runner {
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 gfx.surface.configure(&gfx.device, &gfx.config);
                 window.request_redraw();
+                for id in full_output.textures_delta.free.drain() {
+                    gfx.renderer.free_texture(&id);
+                }
                 return;
             }
-            _ => return,
+            _ => {
+                for id in full_output.textures_delta.free.drain() {
+                    gfx.renderer.free_texture(&id);
+                }
+                return;
+            }
         };
         let view = surface_texture
             .texture
@@ -392,8 +401,8 @@ impl Runner {
             .submit(cmd_buffers.into_iter().chain([encoder.finish()]));
         gfx.queue.present(surface_texture);
 
-        for id in &full_output.textures_delta.free {
-            gfx.renderer.free_texture(id);
+        for id in full_output.textures_delta.free.drain() {
+            gfx.renderer.free_texture(&id);
         }
     }
 }
