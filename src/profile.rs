@@ -111,8 +111,26 @@ impl ProfileStore {
     }
 }
 
-/// 默认配置路径：各平台配置目录下的 `TabDesk/profiles.json`。
+/// 免安装（便携）模式标记：exe 同目录有 `portable.txt` 时，
+/// 配置就存在 exe 同目录的 `profiles.json`，整个文件夹拷走即可用。
+pub fn portable_config_path(exe_dir: &std::path::Path) -> Option<PathBuf> {
+    if exe_dir.join("portable.txt").exists() {
+        Some(exe_dir.join("profiles.json"))
+    } else {
+        None
+    }
+}
+
+/// 默认配置路径：便携模式用 exe 同目录，否则各平台配置目录下的
+/// `TabDesk/profiles.json`。
 pub fn default_config_path() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if let Some(path) = portable_config_path(dir) {
+                return Some(path);
+            }
+        }
+    }
     directories::ProjectDirs::from("", "", "TabDesk")
         .map(|dirs| dirs.config_dir().join("profiles.json"))
 }
@@ -156,6 +174,17 @@ mod tests {
         };
         let json = serde_json::to_string(&store).expect("serialize");
         assert!(!json.to_lowercase().contains("password"));
+    }
+
+    #[test]
+    fn portable_marker_switches_config_to_exe_dir() {
+        let dir = std::env::temp_dir().join(format!("tabdesk-portable-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+        assert_eq!(portable_config_path(&dir), None);
+        fs::write(dir.join("portable.txt"), "").expect("marker");
+        assert_eq!(portable_config_path(&dir), Some(dir.join("profiles.json")));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
