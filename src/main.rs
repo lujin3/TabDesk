@@ -5,11 +5,16 @@
 //! - 点击远程画面进入捕获后，键盘/鼠标/滚轮在 winit 层被截获，
 //!   直接转换成 RDP 输入发给当前标签的会话，不经过 egui；
 //! - 按 Esc 或点击画面外退出捕获，退出/切换标签时释放所有按键，
-//!   防止远程端卡键。
+//!   防止远程端卡键；
+//! - 全屏：Ctrl+Alt+Enter（捕获/未捕获都行，不发给远程端）或未捕获时
+//!   F11 切换；Esc 分层退出——捕获时先退捕获，未捕获且全屏时退全屏；
+//! - 本地剪贴板文本变化靠轮询发现，只同步给当前标签（见 clipboard.rs）。
 
 mod app;
+mod clipboard;
 mod keymap;
 mod profile;
+mod secret;
 mod session;
 mod ui;
 
@@ -22,7 +27,7 @@ use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseButton as WinitMouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
-use winit::window::{Window, WindowId};
+use winit::window::{Fullscreen, Window, WindowId};
 
 use app::App;
 
@@ -51,6 +56,12 @@ struct Runner {
     /// 防抖中的远程桌面尺寸调整：(到期时间, 宽, 高)（物理像素）。
     pending_resize: Option<(Instant, u16, u16)>,
     last_sent_resize: Option<(u64, u16, u16)>,
+    /// 最近的修饰键状态（判断 Ctrl+Alt+Enter 全屏快捷键用）。
+    modifiers: ModifiersState,
+    /// 本地剪贴板（arboard）；创建失败（无桌面环境等）为 None，
+    /// 剪贴板重定向的本地一侧随之停用，不影响连接本身。
+    local_clipboard: Option<arboard::Clipboard>,
+    next_clipboard_poll: Instant,
 }
 
 impl Runner {
@@ -68,6 +79,15 @@ impl Runner {
             cursor_pos: PhysicalPosition::new(0.0, 0.0),
             pending_resize: None,
             last_sent_resize: None,
+            modifiers: ModifiersState::empty(),
+            local_clipboard: match arboard::Clipboard::new() {
+                Ok(clipboard) => Some(clipboard),
+                Err(e) => {
+                    tracing::warn!("local clipboard unavailable: {e}");
+                    None
+                }
+            },
+            next_clipboard_poll: Instant::now(),
         }
     }
 
@@ -116,6 +136,34 @@ impl Runner {
         })
     }
 
+    /// 执行界面/快捷键发出的全屏切换请求。
+    fn apply_fullscreen_request(&mut self) {
+        let Some(target) = self.app.fullscreen_request.take() else {
+            return;
+        };
+        if let Some(window) = &self.window {
+            window.set_fullscreen(if target {
+                Some(Fullscreen::Borderless(None))
+            } else {
+                None
+            });
+            self.app.fullscreen = target;
+            // 尺寸变化会触发 Resized -> 远程分辨率防抖跟随；
+            // 这里再主动排一次，兜住平台不发 Resized 的情况。
+            self.schedule_remote_resize();
+            self.request_redraw();
+        }
+    }
+
+    /// 轮询本地剪贴板文本，变化时交给 hub（只宣布给当前标签）。
+    fn poll_local_clipboard(&mut self) {
+        let Some(clipboard) = &mut self.local_clipboard else {
+            return;
+        };
+        let text = clipboard.get_text().ok();
+        self.app.clipboard.local_text_changed(text);
+    }
+
     fn exit_capture(&mut self) {
         if self.app.captured {
             self.app.captured = false;
@@ -131,6 +179,16 @@ impl Runner {
     fn forward_captured(&mut self, event: &WindowEvent) -> bool {
         match event {
             WindowEvent::KeyboardInput { event, .. } => {
+                // Ctrl+Alt+Enter 是本地全屏快捷键，捕获时也不发给远程端。
+                if event.physical_key == PhysicalKey::Code(KeyCode::Enter)
+                    && event.state == ElementState::Pressed
+                    && self.modifiers.control_key()
+                    && self.modifiers.alt_key()
+                {
+                    self.app.request_toggle_fullscreen();
+                    self.apply_fullscreen_request();
+                    return true;
+                }
                 if event.physical_key == PhysicalKey::Code(KeyCode::Escape)
                     && event.state == ElementState::Pressed
                 {
@@ -507,7 +565,37 @@ impl ApplicationHandler<UserEvent> for Runner {
             WindowEvent::Focused(false) => {
                 self.exit_capture();
             }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
+            }
             _ => {}
+        }
+
+        // 未捕获时的本地快捷键：F11 / Ctrl+Alt+Enter 切全屏；
+        // Esc 在未捕获且全屏、且没有弹窗时退全屏（捕获时 Esc 先退捕获，
+        // 见 forward_captured）。
+        if !self.app.captured
+            && let WindowEvent::KeyboardInput { event, .. } = &event
+            && event.state == ElementState::Pressed
+        {
+            let ctrl_alt_enter = event.physical_key == PhysicalKey::Code(KeyCode::Enter)
+                && self.modifiers.control_key()
+                && self.modifiers.alt_key();
+            let f11 = event.physical_key == PhysicalKey::Code(KeyCode::F11);
+            if ctrl_alt_enter || f11 {
+                self.app.request_toggle_fullscreen();
+                self.apply_fullscreen_request();
+                return;
+            }
+            if event.physical_key == PhysicalKey::Code(KeyCode::Escape)
+                && self.app.fullscreen
+                && self.app.form.is_none()
+                && self.app.password_prompt.is_none()
+            {
+                self.app.fullscreen_request = Some(false);
+                self.apply_fullscreen_request();
+                return;
+            }
         }
 
         // 捕获状态：输入事件截获转发，不给 egui。
@@ -550,8 +638,17 @@ impl ApplicationHandler<UserEvent> for Runner {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.apply_fullscreen_request();
+
+        let now = Instant::now();
+        if now >= self.next_clipboard_poll {
+            self.poll_local_clipboard();
+            self.next_clipboard_poll = now + Duration::from_millis(500);
+        }
+
+        let mut wake_at = self.next_clipboard_poll;
         if let Some((deadline, width, height)) = self.pending_resize {
-            if Instant::now() >= deadline {
+            if now >= deadline {
                 self.pending_resize = None;
                 let scale_percent = (self.scale_factor() * 100.0).round() as u32;
                 if let Some(session) = self.app.active_session() {
@@ -561,13 +658,11 @@ impl ApplicationHandler<UserEvent> for Runner {
                         self.last_sent_resize = Some(key);
                     }
                 }
-                event_loop.set_control_flow(ControlFlow::Wait);
             } else {
-                event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+                wake_at = wake_at.min(deadline);
             }
-        } else {
-            event_loop.set_control_flow(ControlFlow::Wait);
         }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(wake_at));
     }
 }
 

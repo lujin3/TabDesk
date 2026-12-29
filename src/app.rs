@@ -1,9 +1,12 @@
 //! 应用状态：连接列表、标签列表、当前标签、编辑表单、密码输入。
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::clipboard::ClipboardHub;
 use crate::profile::{ConnectionProfile, ProfileStore, default_config_path};
+use crate::secret::{SecretStore, apply_remember, default_store};
 use crate::session::Session;
 
 /// 关闭一个标签后应该选中哪个标签（纯逻辑，便于单测）。
@@ -105,6 +108,16 @@ impl ProfileForm {
     }
 }
 
+/// 等待输入密码的连接（新建标签或重连已有标签）。
+#[derive(Debug, Clone)]
+pub struct PasswordPrompt {
+    pub profile_id: String,
+    /// Some(idx) = 重连这个标签，None = 新开标签。
+    pub reconnect_tab: Option<usize>,
+    /// 「记住密码」勾选状态。
+    pub remember: bool,
+}
+
 pub struct App {
     pub store: ProfileStore,
     pub config_path: Option<PathBuf>,
@@ -115,9 +128,22 @@ pub struct App {
     pub selected_profile: Option<String>,
     /// 表单打开时为 Some。
     pub form: Option<ProfileForm>,
-    /// 等待输入密码的连接 id（密码不保存，每次连接临时输入）。
-    pub password_prompt: Option<String>,
+    /// 等待输入密码的连接（密码不进 profiles.json；
+    /// 勾选记住时存系统钥匙串）。
+    pub password_prompt: Option<PasswordPrompt>,
     pub password_input: String,
+    pub secret_store: Box<dyn SecretStore>,
+    /// 已确认钥匙串里有密码的连接 id（启动时查一次，之后随存/删更新）。
+    pub remembered: HashSet<String>,
+    /// 钥匙串不可用时的说明（界面提示，降级为每次手动输入）。
+    pub secret_unavailable: Option<String>,
+
+    /// 多标签共享的剪贴板协调器（只同步当前标签）。
+    pub clipboard: ClipboardHub,
+
+    /// 当前是否全屏；fullscreen_request 是给主循环的切换请求。
+    pub fullscreen: bool,
+    pub fullscreen_request: Option<bool>,
 
     /// 键盘/鼠标是否被远程桌面捕获（点击画面进入，Esc 退出）。
     pub captured: bool,
@@ -140,6 +166,21 @@ impl App {
             .as_ref()
             .and_then(|path| ProfileStore::load_from(path).ok())
             .unwrap_or_default();
+        let secret_store = default_store();
+        let mut remembered = HashSet::new();
+        let mut secret_unavailable = None;
+        for profile in &store.profiles {
+            match secret_store.get(&profile.id) {
+                Ok(Some(_)) => {
+                    remembered.insert(profile.id.clone());
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    secret_unavailable = Some(format!("系统钥匙串不可用，密码需每次输入：{e}"));
+                    break;
+                }
+            }
+        }
         Self {
             store,
             config_path,
@@ -150,6 +191,12 @@ impl App {
             form: None,
             password_prompt: None,
             password_input: String::new(),
+            secret_store,
+            remembered,
+            secret_unavailable,
+            clipboard: ClipboardHub::new(),
+            fullscreen: false,
+            fullscreen_request: None,
             captured: false,
             desktop_rect: None,
             image_rect: None,
@@ -173,6 +220,133 @@ impl App {
         self.tabs.get_mut(idx)
     }
 
+    /// 请求连接：钥匙串里有密码就直接连，没有就弹密码框。
+    pub fn request_connect(&mut self, profile_id: &str, wake: &Arc<dyn Fn() + Send + Sync>) {
+        let Some(profile) = self
+            .store
+            .profiles
+            .iter()
+            .find(|p| p.id == profile_id)
+            .cloned()
+        else {
+            return;
+        };
+        if self.remembered.contains(profile_id) {
+            match self.secret_store.get(profile_id) {
+                Ok(Some(password)) => {
+                    self.open_tab(&profile, &password, Arc::clone(wake));
+                    return;
+                }
+                Ok(None) => {
+                    self.remembered.remove(profile_id);
+                }
+                Err(e) => {
+                    self.secret_unavailable =
+                        Some(format!("系统钥匙串不可用，密码需每次输入：{e}"));
+                }
+            }
+        }
+        self.password_prompt = Some(PasswordPrompt {
+            profile_id: profile_id.to_owned(),
+            reconnect_tab: None,
+            remember: false,
+        });
+        self.password_input.clear();
+    }
+
+    /// 请求重连某个标签：有记住的密码直接重连，否则弹密码框。
+    pub fn request_reconnect(&mut self, idx: usize, wake: &Arc<dyn Fn() + Send + Sync>) {
+        let Some(session) = self.tabs.get(idx) else {
+            return;
+        };
+        let profile = session.profile.clone();
+        if self.remembered.contains(&profile.id) {
+            match self.secret_store.get(&profile.id) {
+                Ok(Some(password)) => {
+                    self.reconnect_tab(idx, &password, Arc::clone(wake));
+                    return;
+                }
+                Ok(None) => {
+                    self.remembered.remove(&profile.id);
+                }
+                Err(e) => {
+                    self.secret_unavailable =
+                        Some(format!("系统钥匙串不可用，密码需每次输入：{e}"));
+                }
+            }
+        }
+        self.password_prompt = Some(PasswordPrompt {
+            profile_id: profile.id,
+            reconnect_tab: Some(idx),
+            remember: false,
+        });
+        self.password_input.clear();
+    }
+
+    /// 密码框点「连接」：按勾选存/删钥匙串，然后开标签或重连。
+    /// 钥匙串失败只提示，不阻止本次连接。
+    pub fn confirm_password(&mut self, wake: &Arc<dyn Fn() + Send + Sync>) {
+        let Some(prompt) = self.password_prompt.take() else {
+            return;
+        };
+        let password = std::mem::take(&mut self.password_input);
+        match apply_remember(
+            self.secret_store.as_ref(),
+            &prompt.profile_id,
+            &password,
+            prompt.remember,
+        ) {
+            Ok(()) => {
+                if prompt.remember {
+                    self.remembered.insert(prompt.profile_id.clone());
+                } else {
+                    self.remembered.remove(&prompt.profile_id);
+                }
+            }
+            Err(e) => {
+                self.secret_unavailable = Some(format!("系统钥匙串不可用，密码未保存：{e}"));
+            }
+        }
+        match prompt.reconnect_tab {
+            Some(idx) => self.reconnect_tab(idx, &password, Arc::clone(wake)),
+            None => {
+                if let Some(profile) = self
+                    .store
+                    .profiles
+                    .iter()
+                    .find(|p| p.id == prompt.profile_id)
+                    .cloned()
+                {
+                    self.open_tab(&profile, &password, Arc::clone(wake));
+                }
+            }
+        }
+    }
+
+    /// 删除连接配置，同时删它在钥匙串里的密码。
+    pub fn delete_profile(&mut self, profile_id: &str) {
+        self.store.profiles.retain(|p| p.id != profile_id);
+        if self.selected_profile.as_deref() == Some(profile_id) {
+            self.selected_profile = None;
+        }
+        let _ = self.secret_store.delete(profile_id);
+        self.remembered.remove(profile_id);
+        self.save_profiles();
+    }
+
+    /// 清除某个连接记住的密码（密码改了/记错了时用）。
+    pub fn forget_password(&mut self, profile_id: &str) {
+        match self.secret_store.delete(profile_id) {
+            Ok(()) => {
+                self.remembered.remove(profile_id);
+                self.message = None;
+            }
+            Err(e) => {
+                self.message = Some(format!("清除记住的密码失败：{e}"));
+            }
+        }
+    }
+
     /// 打开一个连接标签并切过去。切换前释放旧标签的按键。
     pub fn open_tab(
         &mut self,
@@ -185,15 +359,57 @@ impl App {
         }
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        match Session::spawn(id, profile, password, wake) {
+        match Session::spawn(id, profile, password, wake, self.clipboard.clone()) {
             Ok(session) => {
                 self.tabs.push(session);
                 self.active_tab = Some(self.tabs.len() - 1);
                 self.captured = false;
                 self.message = None;
+                self.clipboard.set_active(Some(id));
             }
             Err(e) => {
                 self.message = Some(format!("启动连接失败：{e}"));
+            }
+        }
+    }
+
+    /// 断开当前标签（标签保留，可重连）。
+    pub fn disconnect_active(&mut self) {
+        self.captured = false;
+        if let Some(session) = self.active_session() {
+            session.disconnect();
+        }
+    }
+
+    /// 在原标签位置重连：旧会话先断开回收，新会话顶替同一位置，
+    /// 不新增标签。用连接配置的最新版本（配置改过也生效），
+    /// 配置已被删则用标签里存的那份。
+    pub fn reconnect_tab(&mut self, idx: usize, password: &str, wake: Arc<dyn Fn() + Send + Sync>) {
+        let Some(old) = self.tabs.get(idx) else {
+            return;
+        };
+        let profile = self
+            .store
+            .profiles
+            .iter()
+            .find(|p| p.id == old.profile.id)
+            .cloned()
+            .unwrap_or_else(|| old.profile.clone());
+        self.tabs[idx].disconnect();
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        match Session::spawn(id, &profile, password, wake, self.clipboard.clone()) {
+            Ok(session) => {
+                self.tabs[idx] = session;
+                self.active_tab = Some(idx);
+                self.captured = false;
+                self.message = None;
+                self.texture = None;
+                self.texture_tab_id = None;
+                self.clipboard.set_active(Some(id));
+            }
+            Err(e) => {
+                self.message = Some(format!("重连失败：{e}"));
             }
         }
     }
@@ -207,6 +423,8 @@ impl App {
         }
         self.active_tab = Some(idx);
         self.captured = false;
+        let tab_id = self.tabs[idx].id;
+        self.clipboard.set_active(Some(tab_id));
     }
 
     pub fn close_tab(&mut self, idx: usize) {
@@ -221,6 +439,13 @@ impl App {
             self.texture = None;
             self.texture_tab_id = None;
         }
+        let active_id = self.active_tab.and_then(|i| self.tabs.get(i)).map(|s| s.id);
+        self.clipboard.set_active(active_id);
+    }
+
+    /// 请求切换全屏（主循环在下一帧执行并回写 fullscreen）。
+    pub fn request_toggle_fullscreen(&mut self) {
+        self.fullscreen_request = Some(!self.fullscreen);
     }
 }
 

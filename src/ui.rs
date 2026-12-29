@@ -12,9 +12,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>
     egui::Panel::left("connections")
         .exact_size(260.0)
         .resizable(false)
-        .show(ui, |ui| connection_list(app, ui));
+        .show(ui, |ui| connection_list(app, ui, wake));
 
-    egui::Panel::top("tabs").show(ui, |ui| tab_bar(app, ui));
+    egui::Panel::top("tabs").show(ui, |ui| tab_bar(app, ui, wake));
 
     egui::Panel::bottom("status").show(ui, |ui| status_bar(app, ui));
 
@@ -24,7 +24,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>
     password_window(app, ui, wake);
 }
 
-fn connection_list(app: &mut App, ui: &mut egui::Ui) {
+fn connection_list(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>) {
     ui.heading("连接");
     ui.horizontal(|ui| {
         if ui.button("＋ 新增").clicked() {
@@ -44,9 +44,8 @@ fn connection_list(app: &mut App, ui: &mut egui::Ui) {
             .clicked()
             && let Some(id) = &selected
         {
-            app.store.profiles.retain(|p| &p.id != id);
-            app.selected_profile = None;
-            app.save_profiles();
+            // 删除连接同时删钥匙串里记住的密码。
+            app.delete_profile(id);
         }
     });
     ui.separator();
@@ -77,15 +76,28 @@ fn connection_list(app: &mut App, ui: &mut egui::Ui) {
     {
         connect_id = app.selected_profile.clone();
     }
-    ui.label("双击连接也可以打开。密码每次连接时输入，不保存。");
+    ui.label("双击连接也可以打开。");
+    if let Some(id) = &app.selected_profile.clone() {
+        if app.remembered.contains(id) {
+            ui.horizontal(|ui| {
+                ui.label("已记住密码，连接时直接打开。");
+                if ui.small_button("清除").clicked() {
+                    app.forget_password(id);
+                }
+            });
+        }
+    }
+    if let Some(hint) = &app.secret_unavailable {
+        ui.colored_label(egui::Color32::from_rgb(0xC0, 0x39, 0x2B), hint);
+    }
 
     if let Some(id) = connect_id {
-        app.password_prompt = Some(id);
-        app.password_input.clear();
+        // 记住密码的直接连，没记住的弹密码框。
+        app.request_connect(&id, wake);
     }
 }
 
-fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
+fn tab_bar(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>) {
     ui.horizontal(|ui| {
         if app.tabs.is_empty() {
             ui.label("TabDesk");
@@ -102,7 +114,7 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
             };
             if ui
                 .selectable_label(is_active, format!("{dot} {}", session.title))
-                .on_hover_text(format!("连接配置 {}", session.profile_id))
+                .on_hover_text(format!("{}:{}", session.profile.host, session.profile.port))
                 .clicked()
             {
                 switch_to = Some(idx);
@@ -121,6 +133,23 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let has_tab = app.active_tab.is_some();
+            let status = app
+                .active_tab
+                .and_then(|idx| app.tabs.get(idx))
+                .map(|s| s.status());
+            let is_terminal = status.as_ref().is_some_and(|s| s.is_terminal());
+
+            if ui
+                .button(if app.fullscreen {
+                    "退出全屏"
+                } else {
+                    "全屏"
+                })
+                .on_hover_text("Ctrl+Alt+Enter")
+                .clicked()
+            {
+                app.request_toggle_fullscreen();
+            }
             if ui
                 .add_enabled(has_tab, egui::Button::new("Ctrl+Alt+Del"))
                 .clicked()
@@ -128,11 +157,22 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
             {
                 session.send_ctrl_alt_del();
             }
+            if is_terminal {
+                if ui.button("重连").clicked()
+                    && let Some(idx) = app.active_tab
+                {
+                    app.request_reconnect(idx, wake);
+                }
+            } else if ui.add_enabled(has_tab, egui::Button::new("断开")).clicked() {
+                app.disconnect_active();
+            }
             if app.captured {
                 ui.colored_label(
                     egui::Color32::from_rgb(0xE0, 0x7B, 0x39),
-                    "已捕获键盘/鼠标，按 Esc 退出",
+                    "已捕获键盘/鼠标，按 Esc 退出捕获",
                 );
+            } else if app.fullscreen {
+                ui.label("全屏中：Ctrl+Alt+Enter 或 Esc 退出全屏");
             } else if has_tab {
                 ui.label("点击画面进入捕获");
             }
@@ -255,6 +295,22 @@ fn desktop(app: &mut App, ui: &mut egui::Ui) {
             egui::StrokeKind::Inside,
         );
     }
+    // 已断开/失败时在画面上盖一层状态提示（最后一帧保留在下面）。
+    let status = session.status();
+    if status.is_terminal() {
+        painter.rect_filled(
+            rect,
+            0.0,
+            egui::Color32::from_rgba_unmultiplied(0x1E, 0x1E, 0x1E, 0xC0),
+        );
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            format!("{}\n点顶部「重连」重新连接", status.label()),
+            egui::FontId::proportional(18.0),
+            egui::Color32::WHITE,
+        );
+    }
 }
 
 fn profile_form_window(app: &mut App, ui: &mut egui::Ui) {
@@ -337,15 +393,22 @@ fn profile_form_window(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn password_window(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>) {
-    let Some(profile_id) = app.password_prompt.clone() else {
+    let Some(prompt) = app.password_prompt.clone() else {
         return;
     };
     let Some(profile) = app
         .store
         .profiles
         .iter()
-        .find(|p| p.id == profile_id)
+        .find(|p| p.id == prompt.profile_id)
         .cloned()
+        .or_else(|| {
+            // 配置已被删但标签还在（重连场景）：用标签里存的那份。
+            prompt
+                .reconnect_tab
+                .and_then(|idx| app.tabs.get(idx))
+                .map(|s| s.profile.clone())
+        })
     else {
         app.password_prompt = None;
         return;
@@ -354,7 +417,12 @@ fn password_window(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send 
     let mut open = true;
     let mut connect = false;
     let mut cancel = false;
-    egui::Window::new(format!("连接 {}", profile.title()))
+    let title = if prompt.reconnect_tab.is_some() {
+        format!("重连 {}", profile.title())
+    } else {
+        format!("连接 {}", profile.title())
+    };
+    egui::Window::new(title)
         .collapsible(false)
         .resizable(false)
         .open(&mut open)
@@ -363,11 +431,17 @@ fn password_window(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send 
                 "{}:{} · 用户 {}",
                 profile.host, profile.port, profile.username
             ));
-            ui.label("密码（不保存）：");
+            ui.label("密码：");
             let response =
                 ui.add(egui::TextEdit::singleline(&mut app.password_input).password(true));
             if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 connect = true;
+            }
+            if let Some(p) = &mut app.password_prompt {
+                ui.checkbox(&mut p.remember, "记住密码（存系统钥匙串）");
+            }
+            if let Some(hint) = &app.secret_unavailable {
+                ui.colored_label(egui::Color32::from_rgb(0xC0, 0x39, 0x2B), hint);
             }
             ui.horizontal(|ui| {
                 if ui.button("连接").clicked() {
@@ -385,8 +459,6 @@ fn password_window(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send 
         return;
     }
     if connect {
-        let password = std::mem::take(&mut app.password_input);
-        app.password_prompt = None;
-        app.open_tab(&profile, &password, Arc::clone(wake));
+        app.confirm_password(wake);
     }
 }

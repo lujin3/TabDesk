@@ -4,11 +4,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use ironrdp::client::config::{ConfigBuilder, Destination};
+use ironrdp::client::config::{ClipboardType, ConfigBuilder, Destination};
 use ironrdp::client::output_channel::output_channel;
 use ironrdp::client::rdp::{RdpClient, RdpInputEvent, RdpInputSender, RdpOutputEvent};
 use ironrdp::input::{Database, Operation};
 
+use crate::clipboard::ClipboardHub;
 use crate::keymap;
 use crate::profile::ConnectionProfile;
 
@@ -32,6 +33,11 @@ impl SessionStatus {
 
     pub fn is_connected(&self) -> bool {
         matches!(self, Self::Connected)
+    }
+
+    /// 连接中/已连接之外都算已结束，可以重连。
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, Self::Disconnected(_) | Self::Failed(_))
     }
 }
 
@@ -65,11 +71,15 @@ impl Default for SharedState {
 
 pub struct Session {
     pub id: u64,
-    pub profile_id: String,
+    pub profile: ConnectionProfile,
     pub title: String,
     input: RdpInputSender,
     input_db: Database,
     pub shared: Arc<Mutex<SharedState>>,
+    clipboard: ClipboardHub,
+    /// 会话线程句柄；断开/重连/关闭时交给回收线程 join，
+    /// 不在 UI 线程上等，避免界面卡住。
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Session {
@@ -80,13 +90,16 @@ impl Session {
         profile: &ConnectionProfile,
         password: &str,
         wake: Arc<dyn Fn() + Send + Sync>,
+        clipboard: ClipboardHub,
     ) -> anyhow::Result<Self> {
         let mut builder = ConfigBuilder::new()
             .with_destination(Destination::from_parts(profile.host.clone(), profile.port))
             .with_username(profile.username.clone())
             .with_password(password.to_owned())
             .with_desktop_width(profile.desktop_width)
-            .with_desktop_height(profile.desktop_height);
+            .with_desktop_height(profile.desktop_height)
+            // 文本剪贴板重定向，后端是共享 hub 的自有实现（见 clipboard.rs）。
+            .with_clipboard(ClipboardType::Enable);
         if !profile.domain.trim().is_empty() {
             builder = builder.with_domain(profile.domain.clone());
         }
@@ -95,6 +108,9 @@ impl Session {
         let (output_sender, mut output_receiver) = output_channel(64);
         let client = RdpClient::new(config, output_sender);
         let input = client.input_sender();
+        clipboard.register(id, input.clone());
+        let client =
+            client.with_cliprdr_backend_factory(clipboard.backend_factory(id, input.clone()));
 
         let shared = Arc::new(Mutex::new(SharedState::default()));
         let shared_for_task = Arc::clone(&shared);
@@ -102,7 +118,7 @@ impl Session {
         // RdpClient::run() 的 future 不是 Send（与 ironrdp-viewer 一致）：
         // 每个会话一条专用线程 + 自己的 tokio 运行时，输出消费任务
         // spawn 在同一运行时上，客户端结束后等它把最后的事件送完。
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name(format!("tabdesk-session-{id}"))
             .spawn(move || {
                 let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -155,7 +171,8 @@ impl Session {
                                     };
                                     true
                                 }
-                                // 指针形状/位置、剪贴板、RAIL 等事件第一版不处理。
+                                // 指针形状/位置、RAIL 等事件暂不处理。
+                                // 剪贴板走 CLIPRDR 后端回调，不经这里。
                                 _ => false,
                             }
                         };
@@ -171,11 +188,13 @@ impl Session {
 
         Ok(Self {
             id,
-            profile_id: profile.id.clone(),
+            profile: profile.clone(),
             title: profile.title().to_owned(),
             input,
             input_db: Database::new(),
             shared,
+            clipboard,
+            thread: Some(thread),
         })
     }
 
@@ -195,8 +214,7 @@ impl Session {
     }
 
     /// 发送一批输入操作（键盘/鼠标/滚轮）。队列满时丢弃并记日志，
-    /// 本地输入状态以 Database 为准（与 viewer 的 reserve-first 不同，
-    /// 第一版接受极端拥塞下个别事件丢失，后续再改 reserve 语义）。
+    /// 本地输入状态以 Database 为准，接受极端拥塞下个别事件丢失。
     pub fn send_operations(&mut self, operations: impl IntoIterator<Item = Operation>) {
         let events = self.input_db.apply(operations);
         if !events.is_empty()
@@ -237,8 +255,33 @@ impl Session {
         });
     }
 
-    pub fn close(&mut self) {
+    /// 主动断开：标签保留，状态变已断开，可重连。
+    /// 旧会话线程交给回收线程 join，不泄漏也不卡 UI。
+    pub fn disconnect(&mut self) {
         self.release_all();
         let _ = self.input.try_send(RdpInputEvent::Close);
+        self.clipboard.unregister(self.id);
+        self.reap_thread();
+        let mut state = self.shared.lock().expect("shared state poisoned");
+        if !state.status.is_terminal() {
+            state.status = SessionStatus::Disconnected("用户断开".to_owned());
+        }
+    }
+
+    /// 关闭标签时用：断开并注销剪贴板。
+    pub fn close(&mut self) {
+        self.disconnect();
+    }
+
+    fn reap_thread(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            // detach 一个回收线程等它退出；会话线程收到 Close 后
+            // 会结束连接循环并退出，这里只是确保它被 join。
+            let _ = std::thread::Builder::new()
+                .name(format!("tabdesk-reap-{}", self.id))
+                .spawn(move || {
+                    let _ = thread.join();
+                });
+        }
     }
 }

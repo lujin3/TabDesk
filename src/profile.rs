@@ -1,7 +1,7 @@
 //! 连接配置：本地 JSON 持久化。
 //!
-//! 密码**不**进这个结构、也不落盘：连接时临时输入，后续版本再接系统钥匙串
-//! （Windows 凭据管理器 / macOS Keychain / Linux Secret Service）。
+//! 密码**不**进这个结构、也不落盘到 JSON：勾选「记住密码」时存系统
+//! 钥匙串（见 secret.rs），否则每次连接时临时输入。
 
 use std::fs;
 use std::path::PathBuf;
