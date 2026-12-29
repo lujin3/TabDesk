@@ -52,3 +52,8 @@ keyring = { version = "3.6", default-features = false, features = ["apple-native
 # async-secret-service 走 zbus 纯 Rust 实现，不需要系统 libdbus 开发库；
 # keyring 的同步 API 内部用 tokio 阻塞等待（只在 UI 线程调用，不在运行时内）。
 keyring = { version = "3.6", default-features = false, features = ["async-secret-service", "crypto-rust", "tokio"] }
+
+# Windows exe 版本信息资源（产品名/版本/描述），无版本信息的裸 exe
+# 更容易被浏览器/杀软启发式拦截。
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
