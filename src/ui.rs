@@ -94,7 +94,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>
                 );
                 home(app, ui, wake);
             } else {
-                desktop(app, ui);
+                desktop(app, ui, wake);
             }
         });
 
@@ -164,7 +164,7 @@ fn apply_theme(ctx: &egui::Context) {
 /// macOS 保留原生装饰和红绿灯，顶栏只是普通工具栏。
 const CUSTOM_TITLEBAR: bool = cfg!(not(target_os = "macos"));
 
-fn tab_bar(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>) {
+fn tab_bar(app: &mut App, ui: &mut egui::Ui, _wake: &Arc<dyn Fn() + Send + Sync>) {
     // 标题栏拖动：先在整行背景注册 interact，控件后画、优先响应；
     // 最后用按下位置排除控件区域，避免点 tab/按钮时误触发拖动/双击。
     // 只取顶栏行高（32），不能用整个可用区，否则 interact 会盖住中央区。
@@ -338,54 +338,6 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>)
                     app.window_action = Some(WindowAction::Minimize);
                 }
                 ui.add_space(8.0);
-            }
-
-            if !app.show_home {
-                let has_tab = app.active_tab.is_some();
-                let is_terminal = app
-                    .active_tab
-                    .and_then(|idx| app.tabs.get(idx))
-                    .is_some_and(|s| s.status().is_terminal());
-
-                let fullscreen_btn = ui.add(
-                    egui::Button::new(
-                        egui::RichText::new(if app.fullscreen {
-                            "退出全屏"
-                        } else {
-                            "全屏"
-                        })
-                        .color(egui::Color32::WHITE),
-                    )
-                    .fill(PRIMARY)
-                    .stroke(egui::Stroke::NONE)
-                    .corner_radius(9.0),
-                );
-                control_rects.push(fullscreen_btn.rect);
-                if fullscreen_btn.on_hover_text("Ctrl+Alt+Enter").clicked() {
-                    app.request_toggle_fullscreen();
-                }
-                if is_terminal {
-                    let reconnect = ui.button("重连");
-                    control_rects.push(reconnect.rect);
-                    if reconnect.clicked()
-                        && let Some(idx) = app.active_tab
-                    {
-                        app.request_reconnect(idx, wake);
-                    }
-                } else {
-                    let disconnect = ui.add_enabled(has_tab, egui::Button::new("断开"));
-                    control_rects.push(disconnect.rect);
-                    if disconnect.clicked() {
-                        app.disconnect_active();
-                    }
-                }
-                let cad = ui.add_enabled(has_tab, egui::Button::new("Ctrl+Alt+Del"));
-                control_rects.push(cad.rect);
-                if cad.clicked()
-                    && let Some(session) = app.active_session()
-                {
-                    session.send_ctrl_alt_del();
-                }
             }
         });
     });
@@ -704,7 +656,7 @@ fn truncate(s: &str, max_chars: usize) -> String {
     }
 }
 
-fn desktop(app: &mut App, ui: &mut egui::Ui) {
+fn desktop(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>) {
     let rect = ui.available_rect_before_wrap();
     app.desktop_rect = Some(rect);
     let ppp = ui.ctx().pixels_per_point();
@@ -810,13 +762,27 @@ fn desktop(app: &mut App, ui: &mut egui::Ui) {
             0.0,
             egui::Color32::from_rgba_unmultiplied(0x11, 0x15, 0x1d, 0xc0),
         );
-        painter.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            format!("{}\n点顶部「重连」重新连接", status.label()),
-            egui::FontId::proportional(18.0),
-            TEXT,
-        );
+        let label = status.label().to_owned();
+        egui::Area::new(egui::Id::unique("reconnect-overlay"))
+            .fixed_pos(rect.center() - egui::vec2(110.0, 52.0))
+            .order(egui::Order::Foreground)
+            .show(ui.ctx(), |ui| {
+                ui.set_width(220.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(egui::RichText::new(label).size(17.0).color(TEXT));
+                    ui.add_space(12.0);
+                    let btn = ui.add(
+                        egui::Button::new(egui::RichText::new("重连").color(egui::Color32::WHITE))
+                            .fill(PRIMARY)
+                            .stroke(egui::Stroke::NONE)
+                            .corner_radius(9.0)
+                            .min_size(egui::vec2(120.0, 36.0)),
+                    );
+                    if btn.clicked() {
+                        app.request_reconnect(idx, wake);
+                    }
+                });
+            });
         return;
     }
 }
