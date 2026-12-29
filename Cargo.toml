@@ -1,6 +1,6 @@
 [package]
 name = "tabdesk"
-version = "0.1.0"
+version = "0.1.0-beta.1"
 edition = "2024"
 rust-version = "1.94"
 description = "跨平台多标签远程桌面管理器（基于 IronRDP）"
