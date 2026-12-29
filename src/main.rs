@@ -552,6 +552,12 @@ impl ApplicationHandler<UserEvent> for Runner {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = *position;
+                // 捕获时 egui 收不到 pointer，把位置写进 app，
+                // 全屏时靠它判断是否唤出顶栏浮层。
+                self.app.pointer_pos = Some(self.cursor_point());
+                if self.app.fullscreen {
+                    self.request_redraw();
+                }
             }
             WindowEvent::Resized(size) => {
                 if let Some(gfx) = &mut self.gfx
@@ -634,6 +640,7 @@ impl ApplicationHandler<UserEvent> for Runner {
                 ..
             } = event
             && self.app.active_tab.is_some()
+            && !self.app.show_home
             && self.point_in_image(self.cursor_point())
         {
             self.app.captured = true;

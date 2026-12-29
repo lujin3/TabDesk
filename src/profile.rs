@@ -28,14 +28,6 @@ fn default_port() -> u16 {
     3389
 }
 
-fn default_width() -> u16 {
-    1920
-}
-
-fn default_height() -> u16 {
-    1080
-}
-
 impl ConnectionProfile {
     pub fn new(name: impl Into<String>, host: impl Into<String>) -> Self {
         Self {

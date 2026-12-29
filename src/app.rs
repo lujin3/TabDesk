@@ -109,7 +109,11 @@ pub struct App {
     pub active_tab: Option<usize>,
     next_tab_id: u64,
 
-    pub selected_profile: Option<String>,
+    /// 是否显示「新连接」卡片页（点顶部 ＋ 打开；切到桌面 tab 时关闭）。
+    pub show_home: bool,
+    /// 鼠标位置（egui 逻辑坐标），main.rs 在 CursorMoved 时写入；
+    /// 捕获状态下 egui 收不到 pointer，全屏唤出顶栏靠它。
+    pub pointer_pos: Option<egui::Pos2>,
     /// 表单打开时为 Some。
     pub form: Option<ProfileForm>,
     /// 等待输入密码的连接（密码不进 profiles.json；
@@ -174,7 +178,8 @@ impl App {
             tabs: Vec::new(),
             active_tab: None,
             next_tab_id: 1,
-            selected_profile: None,
+            show_home: true,
+            pointer_pos: None,
             form: None,
             password_prompt: None,
             password_input: String::new(),
@@ -314,9 +319,6 @@ impl App {
     /// 删除连接配置，同时删它在钥匙串里的密码。
     pub fn delete_profile(&mut self, profile_id: &str) {
         self.store.profiles.retain(|p| p.id != profile_id);
-        if self.selected_profile.as_deref() == Some(profile_id) {
-            self.selected_profile = None;
-        }
         let _ = self.secret_store.delete(profile_id);
         self.remembered.remove(profile_id);
         self.save_profiles();
@@ -358,6 +360,7 @@ impl App {
             Ok(session) => {
                 self.tabs.push(session);
                 self.active_tab = Some(self.tabs.len() - 1);
+                self.show_home = false;
                 self.captured = false;
                 self.message = None;
                 self.clipboard.set_active(Some(id));
@@ -404,6 +407,7 @@ impl App {
             Ok(session) => {
                 self.tabs[idx] = session;
                 self.active_tab = Some(idx);
+                self.show_home = false;
                 self.captured = false;
                 self.message = None;
                 self.texture = None;
@@ -417,7 +421,11 @@ impl App {
     }
 
     pub fn switch_tab(&mut self, idx: usize) {
-        if idx >= self.tabs.len() || self.active_tab == Some(idx) {
+        if idx >= self.tabs.len() {
+            return;
+        }
+        self.show_home = false;
+        if self.active_tab == Some(idx) {
             return;
         }
         if let Some(session) = self.active_session() {
@@ -443,6 +451,9 @@ impl App {
         }
         let active_id = self.active_tab.and_then(|i| self.tabs.get(i)).map(|s| s.id);
         self.clipboard.set_active(active_id);
+        if self.tabs.is_empty() {
+            self.show_home = true;
+        }
     }
 
     /// 请求切换全屏（主循环在下一帧执行并回写 fullscreen）。
