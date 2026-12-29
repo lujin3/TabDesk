@@ -18,20 +18,22 @@ use std::sync::Arc;
 
 use crate::app::{App, ProfileForm, WindowAction};
 
-// 深色主题配色（mockup v3）。
-const BG: egui::Color32 = egui::Color32::from_rgb(0x11, 0x15, 0x1d);
-const PANEL: egui::Color32 = egui::Color32::from_rgb(0x16, 0x1c, 0x27);
-const CARD: egui::Color32 = egui::Color32::from_rgb(0x1a, 0x22, 0x31);
-const CARD_HOVER: egui::Color32 = egui::Color32::from_rgb(0x1e, 0x28, 0x3d);
-const BORDER: egui::Color32 = egui::Color32::from_rgb(0x27, 0x32, 0x48);
+// 亮色主题配色（mockup v3 亮色版）。
+const BG: egui::Color32 = egui::Color32::from_rgb(0xf5, 0xf6, 0xf8);
+const PANEL: egui::Color32 = egui::Color32::from_rgb(0xff, 0xff, 0xff);
+const CARD: egui::Color32 = egui::Color32::from_rgb(0xff, 0xff, 0xff);
+const CARD_HOVER: egui::Color32 = egui::Color32::from_rgb(0xf0, 0xf4, 0xff);
+const BORDER: egui::Color32 = egui::Color32::from_rgb(0xe2, 0xe6, 0xee);
 const PRIMARY: egui::Color32 = egui::Color32::from_rgb(0x2f, 0x6b, 0xff);
-const TEXT: egui::Color32 = egui::Color32::from_rgb(0xe6, 0xea, 0xf2);
-const MUTED: egui::Color32 = egui::Color32::from_rgb(0x8b, 0x96, 0xa8);
-const FAINT: egui::Color32 = egui::Color32::from_rgb(0x5f, 0x6b, 0x80);
-const GREEN: egui::Color32 = egui::Color32::from_rgb(0x34, 0xd3, 0x99);
-const RED: egui::Color32 = egui::Color32::from_rgb(0xf8, 0x71, 0x71);
-const TAB_BG: egui::Color32 = egui::Color32::from_rgb(0x1d, 0x25, 0x34);
-const TAB_ACTIVE: egui::Color32 = egui::Color32::from_rgb(0x24, 0x31, 0x4a);
+const TEXT: egui::Color32 = egui::Color32::from_rgb(0x1a, 0x22, 0x33);
+const MUTED: egui::Color32 = egui::Color32::from_rgb(0x68, 0x73, 0x8a);
+const FAINT: egui::Color32 = egui::Color32::from_rgb(0x98, 0xa2, 0xb8);
+const GREEN: egui::Color32 = egui::Color32::from_rgb(0x16, 0xa3, 0x4a);
+const RED: egui::Color32 = egui::Color32::from_rgb(0xdc, 0x26, 0x26);
+const TAB_BG: egui::Color32 = egui::Color32::from_rgb(0xee, 0xf1, 0xf6);
+const TAB_ACTIVE: egui::Color32 = egui::Color32::from_rgb(0xe3, 0xec, 0xff);
+/// 远程画面 letterbox 区背景（亮色主题下用浅灰，不用纯黑）。
+const DESKTOP_BG: egui::Color32 = egui::Color32::from_rgb(0xdf, 0xe3, 0xea);
 
 const AVATAR_COLORS: [egui::Color32; 6] = [
     egui::Color32::from_rgb(0x4f, 0x8c, 0xff),
@@ -102,20 +104,20 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>
     password_window(app, ui, wake);
 }
 
-/// 深色主题：每帧幂等设置 Style/Visuals（不重建字体）。
+/// 亮色主题：每帧幂等设置 Style/Visuals（不重建字体）。
 fn apply_theme(ctx: &egui::Context) {
-    ctx.set_theme(egui::ThemePreference::Dark);
+    ctx.set_theme(egui::ThemePreference::Light);
     ctx.global_style_mut(|style| {
         let v = &mut style.visuals;
-        v.dark_mode = true;
+        v.dark_mode = false;
         v.override_text_color = Some(TEXT);
         v.weak_text_color = Some(MUTED);
         v.panel_fill = PANEL;
-        v.window_fill = egui::Color32::from_rgb(0x17, 0x1e, 0x2b);
-        v.window_stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(0x2a, 0x34, 0x46));
+        v.window_fill = egui::Color32::from_rgb(0xff, 0xff, 0xff);
+        v.window_stroke = egui::Stroke::new(1.0, BORDER);
         v.window_corner_radius = egui::CornerRadius::same(14);
         v.menu_corner_radius = egui::CornerRadius::same(10);
-        v.extreme_bg_color = egui::Color32::from_rgb(0x10, 0x15, 0x1f);
+        v.extreme_bg_color = egui::Color32::from_rgb(0xff, 0xff, 0xff);
         v.faint_bg_color = CARD;
         v.hyperlink_color = PRIMARY;
         v.error_fg_color = RED;
@@ -134,12 +136,21 @@ fn apply_theme(ctx: &egui::Context) {
         v.widgets.inactive.bg_fill = TAB_BG;
         v.widgets.inactive.weak_bg_fill = TAB_BG;
         v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, BORDER);
-        v.widgets.hovered.bg_fill = egui::Color32::from_rgb(0x23, 0x2e, 0x44);
-        v.widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(0x23, 0x2e, 0x44);
+        v.widgets.hovered.bg_fill = egui::Color32::from_rgb(0xe8, 0xee, 0xf8);
+        v.widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(0xe8, 0xee, 0xf8);
         v.widgets.hovered.bg_stroke =
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(0x35, 0x50, 0x7e));
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(0x9d, 0xbe, 0xff));
         v.widgets.active.bg_fill = TAB_ACTIVE;
         v.widgets.active.weak_bg_fill = TAB_ACTIVE;
+        v.widgets.active.bg_stroke =
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(0x9d, 0xbe, 0xff));
+        v.widgets.noninteractive.bg_fill = PANEL;
+        v.widgets.noninteractive.weak_bg_fill = PANEL;
+        v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, BORDER);
+        v.widgets.open.bg_fill = TAB_ACTIVE;
+        v.widgets.open.weak_bg_fill = TAB_ACTIVE;
+        v.widgets.open.bg_stroke = egui::Stroke::new(1.0, BORDER);
+        v.warn_fg_color = egui::Color32::from_rgb(0xd9, 0x77, 0x06);
 
         style.spacing.item_spacing = egui::vec2(8.0, 8.0);
         style.spacing.button_padding = egui::vec2(12.0, 7.0);
@@ -221,7 +232,7 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, _wake: &Arc<dyn Fn() + Send + Sync>
                 painter.rect_stroke(
                     tab_rect,
                     9.0,
-                    egui::Stroke::new(1.0, egui::Color32::from_rgb(0x35, 0x50, 0x7e)),
+                    egui::Stroke::new(1.0, egui::Color32::from_rgb(0x9d, 0xbe, 0xff)),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -274,7 +285,7 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, _wake: &Arc<dyn Fn() + Send + Sync>
                     .fill(TAB_ACTIVE)
                     .stroke(egui::Stroke::new(
                         1.0,
-                        egui::Color32::from_rgb(0x35, 0x50, 0x7e),
+                        egui::Color32::from_rgb(0x9d, 0xbe, 0xff),
                     ))
                     .corner_radius(9.0),
             );
@@ -397,14 +408,6 @@ fn home(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>) {
     app.desktop_rect = None;
     app.image_rect = None;
 
-    painter.line_segment(
-        [
-            egui::pos2(full.min.x, full.min.y + 168.0),
-            egui::pos2(full.max.x, full.min.y + 168.0),
-        ],
-        egui::Stroke::new(1.0, BORDER),
-    );
-
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -512,9 +515,9 @@ fn profile_card(
     let fill = if response.hovered() { CARD_HOVER } else { CARD };
     painter.rect_filled(rect, 14.0, fill);
     let border = if open_tab.is_some() {
-        egui::Color32::from_rgb(0x2f, 0x5a, 0xa8)
+        egui::Color32::from_rgb(0x9d, 0xbe, 0xff)
     } else if response.hovered() {
-        egui::Color32::from_rgb(0x3d, 0x4f, 0x73)
+        egui::Color32::from_rgb(0xc3, 0xca, 0xd8)
     } else {
         BORDER
     };
@@ -566,7 +569,7 @@ fn profile_card(
             rect.min + egui::vec2(16.0, 72.0),
             rect.min + egui::vec2(size.x - 16.0, 72.0),
         ],
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(0x22, 0x2c, 0x40)),
+        egui::Stroke::new(1.0, BORDER),
     );
     let account = if profile.domain.trim().is_empty() {
         profile.username.clone()
@@ -594,7 +597,7 @@ fn profile_card(
             rect.min + egui::vec2(size.x - 102.0, 94.0),
             egui::vec2(86.0, 22.0),
         );
-        painter.rect_filled(badge, 11.0, egui::Color32::from_rgb(0x12, 0x35, 0x28));
+        painter.rect_filled(badge, 11.0, egui::Color32::from_rgb(0xdc, 0xfc, 0xe7));
         painter.text(
             badge.center(),
             egui::Align2::CENTER_CENTER,
@@ -663,7 +666,7 @@ fn new_card(ui: &mut egui::Ui, size: egui::Vec2) -> bool {
         if hovered {
             PRIMARY
         } else {
-            egui::Color32::from_rgb(0x3a, 0x47, 0x63)
+            egui::Color32::from_rgb(0xc3, 0xca, 0xd8)
         },
     );
     let dash = |from: egui::Pos2, to: egui::Pos2| {
@@ -776,7 +779,7 @@ fn desktop(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>)
     }
 
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, BG);
+    painter.rect_filled(rect, 0.0, DESKTOP_BG);
 
     let Some((frame_w, frame_h)) = frame_size else {
         app.image_rect = None;
@@ -820,7 +823,11 @@ fn desktop(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>)
             .show(ui.ctx(), |ui| {
                 ui.set_width(220.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(egui::RichText::new(label).size(17.0).color(TEXT));
+                    ui.label(
+                        egui::RichText::new(label)
+                            .size(17.0)
+                            .color(egui::Color32::WHITE),
+                    );
                     ui.add_space(12.0);
                     let btn = ui.add(
                         egui::Button::new(egui::RichText::new("重连").color(egui::Color32::WHITE))
