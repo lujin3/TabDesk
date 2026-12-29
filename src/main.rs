@@ -1,3 +1,7 @@
+// Windows release 版用 GUI 子系统，启动时不带控制台黑框；
+// debug 版保留控制台，方便 cargo run 看日志。
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 //! TabDesk 入口：winit 事件循环 + wgpu/egui 渲染。
 //!
 //! 输入分工（本项目的关键设计）：
