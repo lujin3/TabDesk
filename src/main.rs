@@ -224,6 +224,17 @@ impl Runner {
                     self.apply_fullscreen_request();
                     return true;
                 }
+                // Ctrl+Alt+End = 给远程端发 Ctrl+Alt+Del（顶栏已无此按钮）。
+                if event.physical_key == PhysicalKey::Code(KeyCode::End)
+                    && event.state == ElementState::Pressed
+                    && self.modifiers.control_key()
+                    && self.modifiers.alt_key()
+                {
+                    if let Some(session) = self.app.active_session() {
+                        session.send_ctrl_alt_del();
+                    }
+                    return true;
+                }
                 if event.physical_key == PhysicalKey::Code(KeyCode::Escape)
                     && event.state == ElementState::Pressed
                 {

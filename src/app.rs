@@ -387,17 +387,6 @@ impl App {
         }
     }
 
-    /// 断开当前标签（标签保留，可重连）。
-    pub fn disconnect_active(&mut self) {
-        self.captured = false;
-        if let Some(session) = self.active_session() {
-            session.disconnect();
-        }
-    }
-
-    /// 在原标签位置重连：旧会话先断开回收，新会话顶替同一位置，
-    /// 不新增标签。用连接配置的最新版本（配置改过也生效），
-    /// 配置已被删则用标签里存的那份。
     pub fn reconnect_tab(&mut self, idx: usize, password: &str, wake: Arc<dyn Fn() + Send + Sync>) {
         let Some(old) = self.tabs.get(idx) else {
             return;

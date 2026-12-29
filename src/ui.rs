@@ -397,28 +397,63 @@ fn home(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>) {
     app.desktop_rect = None;
     app.image_rect = None;
 
+    // 背景层次：顶部一条略亮的色带 + 细分隔线，避免整页一片死黑。
+    let full = ui.available_rect_before_wrap();
+    let painter = ui.painter_at(full);
+    painter.rect_filled(
+        egui::Rect::from_min_size(full.min, egui::vec2(full.width(), 168.0)),
+        0.0,
+        egui::Color32::from_rgb(0x14, 0x1a, 0x26),
+    );
+    painter.line_segment(
+        [
+            egui::pos2(full.min.x, full.min.y + 168.0),
+            egui::pos2(full.max.x, full.min.y + 168.0),
+        ],
+        egui::Stroke::new(1.0, BORDER),
+    );
+
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.add_space(26.0);
+            // 内容居中限宽，宽屏时左右留白均衡。
+            let content_w = (ui.available_width() - 64.0).clamp(320.0, 1040.0);
+            let side = ((ui.available_width() - content_w) / 2.0).max(0.0);
             ui.horizontal(|ui| {
-                ui.add_space(30.0);
+                ui.add_space(side);
                 ui.vertical(|ui| {
-                    ui.heading("连接");
-                    ui.colored_label(MUTED, "点击卡片打开远程桌面");
+                    ui.set_width(content_w);
+                    ui.add_space(34.0);
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new("连接").size(24.0).strong().color(TEXT));
+                            ui.add_space(2.0);
+                            ui.colored_label(
+                                MUTED,
+                                egui::RichText::new("点击卡片打开远程桌面").size(13.5),
+                            );
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
+                            ui.colored_label(
+                                FAINT,
+                                egui::RichText::new(format!("{} 个连接", app.store.profiles.len()))
+                                    .size(13.0),
+                            );
+                        });
+                    });
                     if let Some(hint) = &app.secret_unavailable {
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         ui.colored_label(RED, hint);
                     }
                     if let Some(message) = &app.message {
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         ui.colored_label(RED, message);
                     }
-                    ui.add_space(16.0);
-                    card_grid(app, ui, wake);
+                    ui.add_space(28.0);
+                    card_grid(app, ui, wake, content_w);
+                    ui.add_space(40.0);
                 });
             });
-            ui.add_space(30.0);
         });
 }
 
@@ -430,13 +465,12 @@ enum CardAction {
     New,
 }
 
-fn card_grid(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>) {
-    const CARD_W: f32 = 230.0;
-    const CARD_H: f32 = 158.0;
-    const GAP: f32 = 14.0;
+fn card_grid(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>, content_w: f32) {
+    const CARD_W: f32 = 300.0;
+    const CARD_H: f32 = 132.0;
+    const GAP: f32 = 16.0;
 
-    let avail = (ui.available_width() - 30.0).max(CARD_W);
-    let cols = (((avail + GAP) / (CARD_W + GAP)).floor() as usize).max(1);
+    let cols = (((content_w + GAP) / (CARD_W + GAP)).floor() as usize).max(1);
     let total = app.store.profiles.len() + 1; // + 新增卡片
     let mut action: Option<CardAction> = None;
 
@@ -453,7 +487,7 @@ fn card_grid(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync
                 }
             }
         });
-        ui.add_space(GAP - 8.0);
+        ui.add_space(GAP);
     }
 
     match action {
@@ -485,49 +519,62 @@ fn profile_card(
     let painter = ui.painter_at(rect);
     let fill = if response.hovered() { CARD_HOVER } else { CARD };
     painter.rect_filled(rect, 14.0, fill);
+    let border = if open_tab.is_some() {
+        egui::Color32::from_rgb(0x2f, 0x5a, 0xa8)
+    } else if response.hovered() {
+        egui::Color32::from_rgb(0x3d, 0x4f, 0x73)
+    } else {
+        BORDER
+    };
     painter.rect_stroke(
         rect,
         14.0,
-        egui::Stroke::new(1.0, BORDER),
+        egui::Stroke::new(1.0, border),
         egui::StrokeKind::Inside,
     );
 
-    // 头像块：名称首字 + 按 id 哈希选色。
+    // 第一行：头像块 + 名称（状态点在名称右侧）+ 右上角文字按钮。
     let avatar =
-        egui::Rect::from_min_size(rect.min + egui::vec2(16.0, 16.0), egui::vec2(38.0, 38.0));
+        egui::Rect::from_min_size(rect.min + egui::vec2(16.0, 16.0), egui::vec2(36.0, 36.0));
     let hash = profile.id.bytes().fold(0usize, |acc, b| {
         acc.wrapping_mul(31).wrapping_add(b as usize)
     });
-    painter.rect_filled(avatar, 11.0, AVATAR_COLORS[hash % AVATAR_COLORS.len()]);
+    painter.rect_filled(avatar, 10.0, AVATAR_COLORS[hash % AVATAR_COLORS.len()]);
     let initial = profile.title().chars().next().unwrap_or('?').to_string();
     painter.text(
         avatar.center(),
         egui::Align2::CENTER_CENTER,
         initial,
-        egui::FontId::proportional(17.0),
+        egui::FontId::proportional(16.0),
         egui::Color32::WHITE,
     );
 
-    // 名称 + 状态点。
-    let name_pos = rect.min + egui::vec2(16.0, 66.0);
+    let name = truncate(profile.title(), 9);
+    let name_font = egui::FontId::proportional(16.0);
+    let name_galley = painter.layout_no_wrap(name, name_font, TEXT);
+    let name_pos = rect.min + egui::vec2(64.0, 17.0);
+    let name_w = name_galley.size().x;
+    painter.galley(name_pos, name_galley, TEXT);
     painter.circle_filled(
-        name_pos + egui::vec2(4.0, 8.0),
+        name_pos + egui::vec2(name_w + 12.0, 9.0),
         4.0,
         if connected { GREEN } else { FAINT },
     );
     painter.text(
-        name_pos + egui::vec2(16.0, 0.0),
+        rect.min + egui::vec2(64.0, 41.0),
         egui::Align2::LEFT_TOP,
-        truncate(profile.title(), 14),
-        egui::FontId::proportional(15.0),
-        TEXT,
-    );
-    painter.text(
-        rect.min + egui::vec2(16.0, 92.0),
-        egui::Align2::LEFT_TOP,
-        format!("{}:{}", profile.host, profile.port),
+        truncate(&format!("{}:{}", profile.host, profile.port), 24),
         egui::FontId::proportional(12.5),
         MUTED,
+    );
+
+    // 分隔线 + 第二行：账号信息左、已打开徽章右。
+    painter.line_segment(
+        [
+            rect.min + egui::vec2(16.0, 72.0),
+            rect.min + egui::vec2(size.x - 16.0, 72.0),
+        ],
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(0x22, 0x2c, 0x40)),
     );
     let account = if profile.domain.trim().is_empty() {
         profile.username.clone()
@@ -543,61 +590,66 @@ fn profile_card(
     };
     if !meta.is_empty() {
         painter.text(
-            rect.min + egui::vec2(16.0, 112.0),
+            rect.min + egui::vec2(16.0, 98.0),
             egui::Align2::LEFT_TOP,
-            truncate(&meta, 24),
+            truncate(&meta, 20),
             egui::FontId::proportional(12.5),
             FAINT,
         );
     }
     if open_tab.is_some() {
-        let badge =
-            egui::Rect::from_min_size(rect.min + egui::vec2(16.0, 132.0), egui::vec2(118.0, 20.0));
-        painter.rect_filled(badge, 10.0, egui::Color32::from_rgb(0x12, 0x35, 0x28));
+        let badge = egui::Rect::from_min_size(
+            rect.min + egui::vec2(size.x - 102.0, 94.0),
+            egui::vec2(86.0, 22.0),
+        );
+        painter.rect_filled(badge, 11.0, egui::Color32::from_rgb(0x12, 0x35, 0x28));
         painter.text(
             badge.center(),
             egui::Align2::CENTER_CENTER,
-            "已打开 · 点击切换",
+            "已打开 · 切换",
             egui::FontId::proportional(11.5),
             GREEN,
         );
     }
 
-    // 右上角编辑/删除小按钮（后注册，盖在卡片点击之上）。
+    // 右上角文字按钮（不用图标字体，避免豆腐框）；后注册盖在卡片点击之上。
     let mut action = None;
-    let edit_rect = egui::Rect::from_min_size(
-        rect.max - egui::vec2(62.0, size.y - 12.0),
-        egui::vec2(26.0, 26.0),
-    );
-    let delete_rect = egui::Rect::from_min_size(
-        rect.max - egui::vec2(32.0, size.y - 12.0),
-        egui::vec2(26.0, 26.0),
-    );
-    if ui
-        .put(
-            edit_rect,
-            egui::Button::new(egui::RichText::new("✎").color(MUTED).size(12.0))
-                .fill(TAB_BG)
-                .stroke(egui::Stroke::NONE)
-                .corner_radius(8.0),
-        )
-        .on_hover_text("编辑")
-        .clicked()
-    {
-        action = Some(CardAction::Edit(profile.id.clone()));
-    }
-    if ui
-        .put(
-            delete_rect,
-            egui::Button::new(egui::RichText::new("×").color(MUTED).size(14.0))
-                .fill(TAB_BG)
-                .stroke(egui::Stroke::NONE)
-                .corner_radius(8.0),
-        )
-        .on_hover_text("删除")
-        .clicked()
-    {
-        action = Some(CardAction::Delete(profile.id.clone()));
+    for (label, offset_x, hover_color, make_action) in [
+        (
+            "编辑",
+            88.0,
+            TEXT,
+            CardAction::Edit as fn(String) -> CardAction,
+        ),
+        (
+            "删除",
+            48.0,
+            RED,
+            CardAction::Delete as fn(String) -> CardAction,
+        ),
+    ] {
+        let btn_rect = egui::Rect::from_min_size(
+            rect.min + egui::vec2(size.x - offset_x, 14.0),
+            egui::vec2(40.0, 24.0),
+        );
+        let btn = ui.interact(
+            btn_rect,
+            ui.scope_id().with((&profile.id, label)),
+            egui::Sense::click(),
+        );
+        if btn.hovered() {
+            painter.rect_filled(btn_rect, 7.0, TAB_BG);
+        }
+        painter.text(
+            btn_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(12.5),
+            if btn.hovered() { hover_color } else { MUTED },
+        );
+        if btn.clicked() {
+            action = Some(make_action(profile.id.clone()));
+        }
     }
     if action.is_none() && response.clicked() {
         action = Some(match open_tab {
@@ -611,18 +663,25 @@ fn profile_card(
 fn new_card(ui: &mut egui::Ui, size: egui::Vec2) -> bool {
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let painter = ui.painter_at(rect);
-    let fill = if response.hovered() { CARD_HOVER } else { BG };
-    painter.rect_filled(rect, 14.0, fill);
+    let hovered = response.hovered();
+    painter.rect_filled(rect, 14.0, if hovered { CARD_HOVER } else { BG });
     // 虚线边框：egui 无现成虚线矩形，用小段线模拟四边。
-    let stroke = egui::Stroke::new(1.0, BORDER);
+    let stroke = egui::Stroke::new(
+        1.2,
+        if hovered {
+            PRIMARY
+        } else {
+            egui::Color32::from_rgb(0x3a, 0x47, 0x63)
+        },
+    );
     let dash = |from: egui::Pos2, to: egui::Pos2| {
         let len = from.distance(to);
         let dir = (to - from) / len.max(1.0);
         let mut t = 0.0;
         while t < len {
-            let end = (t + 6.0).min(len);
+            let end = (t + 7.0).min(len);
             painter.line_segment([from + dir * t, from + dir * end], stroke);
-            t += 11.0;
+            t += 12.0;
         }
     };
     dash(rect.left_top(), rect.right_top());
@@ -630,18 +689,18 @@ fn new_card(ui: &mut egui::Ui, size: egui::Vec2) -> bool {
     dash(rect.right_bottom(), rect.left_bottom());
     dash(rect.left_bottom(), rect.left_top());
     painter.text(
-        rect.center() - egui::vec2(0.0, 16.0),
+        rect.center() - egui::vec2(0.0, 15.0),
         egui::Align2::CENTER_CENTER,
-        "＋",
-        egui::FontId::proportional(26.0),
-        FAINT,
+        "+",
+        egui::FontId::proportional(28.0),
+        if hovered { PRIMARY } else { MUTED },
     );
     painter.text(
-        rect.center() + egui::vec2(0.0, 18.0),
+        rect.center() + egui::vec2(0.0, 19.0),
         egui::Align2::CENTER_CENTER,
         "新增连接",
         egui::FontId::proportional(14.0),
-        MUTED,
+        if hovered { TEXT } else { MUTED },
     );
     response.clicked()
 }
