@@ -8,6 +8,41 @@ use ironrdp::client::config::{ClipboardType, ConfigBuilder, Destination};
 use ironrdp::client::output_channel::output_channel;
 use ironrdp::client::rdp::{RdpClient, RdpInputEvent, RdpInputSender, RdpOutputEvent};
 use ironrdp::input::{Database, Operation};
+use ironrdp::pdu::rdp::capability_sets::MajorPlatformType;
+
+/// IronRDP 必填的客户端标识：平台类型按编译目标选。
+fn platform_type() -> MajorPlatformType {
+    #[cfg(windows)]
+    {
+        MajorPlatformType::WINDOWS
+    }
+    #[cfg(target_os = "macos")]
+    {
+        MajorPlatformType::OSX
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        MajorPlatformType::UNIX
+    }
+}
+
+/// 客户端名：优先本机主机名（协议里当 hostname 用），取不到用 TabDesk。
+fn client_name() -> String {
+    for key in ["COMPUTERNAME", "HOSTNAME"] {
+        if let Ok(name) = std::env::var(key) {
+            if !name.trim().is_empty() {
+                return name;
+            }
+        }
+    }
+    if let Ok(hostname) = std::fs::read_to_string("/etc/hostname") {
+        let name = hostname.trim();
+        if !name.is_empty() {
+            return name.to_owned();
+        }
+    }
+    "TabDesk".to_owned()
+}
 
 use crate::clipboard::ClipboardHub;
 use crate::keymap;
@@ -98,6 +133,16 @@ impl Session {
             .with_password(password.to_owned())
             .with_desktop_width(profile.desktop_width)
             .with_desktop_height(profile.desktop_height)
+            // IronRDP 必填的客户端标识，缺了 build() 直接报错。
+            .with_client_build(1)
+            .with_client_dir(
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|exe| exe.parent().map(|dir| dir.to_string_lossy().into_owned()))
+                    .unwrap_or_else(|| "/".to_owned()),
+            )
+            .with_platform(platform_type())
+            .with_client_name(client_name())
             // 文本剪贴板重定向，后端是共享 hub 的自有实现（见 clipboard.rs）。
             .with_clipboard(ClipboardType::Enable);
         if !profile.domain.trim().is_empty() {
