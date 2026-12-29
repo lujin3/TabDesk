@@ -891,7 +891,7 @@ fn password_window(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send 
             }
             ui.add_space(4.0);
             if let Some(p) = &mut app.password_prompt {
-                ui.checkbox(&mut p.remember, "记住密码（存系统钥匙串）");
+                ui.checkbox(&mut p.remember, "记住密码");
             }
             if let Some(hint) = &app.secret_unavailable {
                 ui.colored_label(RED, hint);
