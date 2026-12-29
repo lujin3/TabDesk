@@ -5,6 +5,10 @@
 //! 切到远程桌面 tab 时画面占满中央区。全屏时顶栏隐藏，鼠标移到
 //! 窗口顶部唤出浮层顶栏（不改变画面区尺寸）。
 //!
+//! 顶栏即自定义标题栏（Windows/Linux 无系统装饰，见 main.rs）：
+//! 空白处拖动移窗、双击切换最大化，右侧带最小化/最大化/关闭；
+//! macOS 保留原生装饰，顶栏不画窗口控制按钮。全屏浮层里也不画。
+//!
 //! 注意：远程画面的键盘/鼠标不在这里处理——桌面区捕获时由 main.rs
 //! 在 winit 层截获原始事件直接发给会话；egui 只画画面和管理控件。
 //! 捕获时 egui 收不到 pointer 位置，全屏唤出靠 main.rs 写入的
@@ -12,7 +16,7 @@
 
 use std::sync::Arc;
 
-use crate::app::{App, ProfileForm};
+use crate::app::{App, ProfileForm, WindowAction};
 
 // 深色主题配色（mockup v3）。
 const BG: egui::Color32 = egui::Color32::from_rgb(0x11, 0x15, 0x1d);
@@ -58,7 +62,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>
                     egui::Frame::new()
                         .fill(PANEL)
                         .stroke(egui::Stroke::new(1.0, BORDER))
-                        .inner_margin(egui::Margin::symmetric(12, 8))
+                        .inner_margin(egui::Margin::symmetric(12, 7))
                         .show(ui, |ui| {
                             ui.set_width(width - 24.0);
                             tab_bar(app, ui, wake);
@@ -71,7 +75,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>
                 egui::Frame::new()
                     .fill(PANEL)
                     .stroke(egui::Stroke::new(1.0, BORDER))
-                    .inner_margin(egui::Margin::symmetric(12, 8)),
+                    .inner_margin(egui::Margin::symmetric(12, 7)),
             )
             .show(ui, |ui| tab_bar(app, ui, wake));
     }
@@ -156,10 +160,31 @@ fn apply_theme(ctx: &egui::Context) {
     });
 }
 
+/// 是否自定义标题栏（与 main.rs 的 decorations 设置一致）：
+/// macOS 保留原生装饰和红绿灯，顶栏只是普通工具栏。
+const CUSTOM_TITLEBAR: bool = cfg!(not(target_os = "macos"));
+
 fn tab_bar(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>) {
+    // 标题栏拖动：先在整行背景注册 interact，控件后画、优先响应；
+    // 最后用按下位置排除控件区域，避免点 tab/按钮时误触发拖动/双击。
+    // 只取顶栏行高（32），不能用整个可用区，否则 interact 会盖住中央区。
+    let avail = ui.available_rect_before_wrap();
+    let bar_rect = egui::Rect::from_min_size(avail.min, egui::vec2(avail.width(), 32.0));
+    let drag_response = if CUSTOM_TITLEBAR && !app.fullscreen {
+        Some(ui.interact(
+            bar_rect,
+            egui::Id::unique("titlebar-drag"),
+            egui::Sense::click_and_drag(),
+        ))
+    } else {
+        None
+    };
+    let mut control_rects: Vec<egui::Rect> = Vec::new();
+
     ui.horizontal(|ui| {
         // Logo 块。
         let (logo_rect, _) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
+        control_rects.push(logo_rect);
         let painter = ui.painter();
         painter.rect_filled(logo_rect, 7.0, PRIMARY);
         painter.text(
@@ -189,6 +214,7 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>)
                 .layout_no_wrap(session.title.clone(), font, text_color);
             let tab_size = egui::vec2(galley.size().x + 38.0, 32.0);
             let (tab_rect, tab_response) = ui.allocate_exact_size(tab_size, egui::Sense::click());
+            control_rects.push(tab_rect);
             let painter = ui.painter_at(tab_rect);
             painter.rect_filled(tab_rect, 9.0, if is_active { TAB_ACTIVE } else { TAB_BG });
             if is_active {
@@ -223,16 +249,14 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>)
             {
                 switch_to = Some(idx);
             }
-            if ui
-                .add(
-                    egui::Button::new(egui::RichText::new("×").color(MUTED))
-                        .fill(egui::Color32::TRANSPARENT)
-                        .stroke(egui::Stroke::NONE)
-                        .corner_radius(7.0),
-                )
-                .on_hover_text("关闭标签")
-                .clicked()
-            {
+            let close_response = ui.add(
+                egui::Button::new(egui::RichText::new("×").color(MUTED))
+                    .fill(egui::Color32::TRANSPARENT)
+                    .stroke(egui::Stroke::NONE)
+                    .corner_radius(7.0),
+            );
+            control_rects.push(close_response.rect);
+            if close_response.on_hover_text("关闭标签").clicked() {
                 close = Some(idx);
             }
         }
@@ -245,7 +269,7 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>)
 
         // 「新连接」页作为高亮 tab 显示在桌面 tabs 后面。
         if app.show_home {
-            let _ = ui.add(
+            let response = ui.add(
                 egui::Button::new(egui::RichText::new("新连接").color(TEXT))
                     .fill(TAB_ACTIVE)
                     .stroke(egui::Stroke::new(
@@ -254,87 +278,165 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>)
                     ))
                     .corner_radius(9.0),
             );
-            if !app.tabs.is_empty()
-                && ui
-                    .add(
-                        egui::Button::new(egui::RichText::new("×").color(MUTED))
-                            .fill(egui::Color32::TRANSPARENT)
-                            .stroke(egui::Stroke::NONE)
-                            .corner_radius(7.0),
-                    )
-                    .on_hover_text("回到当前桌面")
-                    .clicked()
-            {
-                app.show_home = false;
+            control_rects.push(response.rect);
+            if !app.tabs.is_empty() {
+                let back = ui.add(
+                    egui::Button::new(egui::RichText::new("×").color(MUTED))
+                        .fill(egui::Color32::TRANSPARENT)
+                        .stroke(egui::Stroke::NONE)
+                        .corner_radius(7.0),
+                );
+                control_rects.push(back.rect);
+                if back.on_hover_text("回到当前桌面").clicked() {
+                    app.show_home = false;
+                }
             }
         }
 
         // ＋ 打开新连接页。
-        if ui
-            .add(
-                egui::Button::new(
-                    egui::RichText::new("＋")
-                        .color(egui::Color32::WHITE)
-                        .size(16.0),
-                )
-                .fill(PRIMARY)
-                .stroke(egui::Stroke::NONE)
-                .corner_radius(9.0)
-                .min_size(egui::vec2(32.0, 32.0)),
+        let plus = ui.add(
+            egui::Button::new(
+                egui::RichText::new("＋")
+                    .color(egui::Color32::WHITE)
+                    .size(16.0),
             )
-            .on_hover_text("新连接")
-            .clicked()
-        {
+            .fill(PRIMARY)
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(9.0)
+            .min_size(egui::vec2(32.0, 32.0)),
+        );
+        control_rects.push(plus.rect);
+        if plus.on_hover_text("新连接").clicked() {
             app.show_home = true;
         }
 
-        // 右侧工具按钮只在远程桌面页显示。
-        if !app.show_home {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // 右侧：窗口控制按钮在最右（全屏/macOS 不画），
+        // 工具按钮只在远程桌面页显示。
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if CUSTOM_TITLEBAR && !app.fullscreen {
+                if window_button(ui, "×", true, &mut control_rects)
+                    .on_hover_text("关闭")
+                    .clicked()
+                {
+                    app.window_action = Some(WindowAction::Close);
+                }
+                let (icon, tip) = if app.maximized {
+                    ("❐", "还原")
+                } else {
+                    ("□", "最大化")
+                };
+                if window_button(ui, icon, false, &mut control_rects)
+                    .on_hover_text(tip)
+                    .clicked()
+                {
+                    app.window_action = Some(WindowAction::ToggleMaximize);
+                }
+                if window_button(ui, "—", false, &mut control_rects)
+                    .on_hover_text("最小化")
+                    .clicked()
+                {
+                    app.window_action = Some(WindowAction::Minimize);
+                }
+                ui.add_space(8.0);
+            }
+
+            if !app.show_home {
                 let has_tab = app.active_tab.is_some();
                 let is_terminal = app
                     .active_tab
                     .and_then(|idx| app.tabs.get(idx))
                     .is_some_and(|s| s.status().is_terminal());
 
-                if ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new(if app.fullscreen {
-                                "退出全屏"
-                            } else {
-                                "全屏"
-                            })
-                            .color(egui::Color32::WHITE),
-                        )
-                        .fill(PRIMARY)
-                        .stroke(egui::Stroke::NONE)
-                        .corner_radius(9.0),
+                let fullscreen_btn = ui.add(
+                    egui::Button::new(
+                        egui::RichText::new(if app.fullscreen {
+                            "退出全屏"
+                        } else {
+                            "全屏"
+                        })
+                        .color(egui::Color32::WHITE),
                     )
-                    .on_hover_text("Ctrl+Alt+Enter")
-                    .clicked()
-                {
+                    .fill(PRIMARY)
+                    .stroke(egui::Stroke::NONE)
+                    .corner_radius(9.0),
+                );
+                control_rects.push(fullscreen_btn.rect);
+                if fullscreen_btn.on_hover_text("Ctrl+Alt+Enter").clicked() {
                     app.request_toggle_fullscreen();
                 }
                 if is_terminal {
-                    if ui.button("重连").clicked()
+                    let reconnect = ui.button("重连");
+                    control_rects.push(reconnect.rect);
+                    if reconnect.clicked()
                         && let Some(idx) = app.active_tab
                     {
                         app.request_reconnect(idx, wake);
                     }
-                } else if ui.add_enabled(has_tab, egui::Button::new("断开")).clicked() {
-                    app.disconnect_active();
+                } else {
+                    let disconnect = ui.add_enabled(has_tab, egui::Button::new("断开"));
+                    control_rects.push(disconnect.rect);
+                    if disconnect.clicked() {
+                        app.disconnect_active();
+                    }
                 }
-                if ui
-                    .add_enabled(has_tab, egui::Button::new("Ctrl+Alt+Del"))
-                    .clicked()
+                let cad = ui.add_enabled(has_tab, egui::Button::new("Ctrl+Alt+Del"));
+                control_rects.push(cad.rect);
+                if cad.clicked()
                     && let Some(session) = app.active_session()
                 {
                     session.send_ctrl_alt_del();
                 }
-            });
-        }
+            }
+        });
     });
+
+    // 拖动/双击只认按下位置在空白区的：控件区域不触发。
+    if let Some(response) = drag_response {
+        let press_origin = ui.input(|i| i.pointer.press_origin());
+        let on_blank =
+            press_origin.is_some_and(|pos| !control_rects.iter().any(|rect| rect.contains(pos)));
+        if on_blank && response.drag_started() {
+            app.window_action = Some(WindowAction::Drag);
+        } else if on_blank && response.double_clicked() {
+            app.window_action = Some(WindowAction::ToggleMaximize);
+        }
+    }
+}
+
+/// 标题栏窗口控制按钮（最小化/最大化/关闭）：透明底，hover 高亮，
+/// 关闭按钮 hover 红色。
+fn window_button(
+    ui: &mut egui::Ui,
+    icon: &str,
+    is_close: bool,
+    control_rects: &mut Vec<egui::Rect>,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(44.0, 32.0), egui::Sense::click());
+    control_rects.push(rect);
+    let painter = ui.painter_at(rect);
+    if response.hovered() {
+        painter.rect_filled(
+            rect,
+            7.0,
+            if is_close {
+                egui::Color32::from_rgb(0xe8, 0x11, 0x23)
+            } else {
+                TAB_BG
+            },
+        );
+    }
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        icon,
+        egui::FontId::proportional(13.0),
+        if response.hovered() && is_close {
+            egui::Color32::WHITE
+        } else {
+            MUTED
+        },
+    );
+    response
 }
 
 /// 连接卡片页（点 ＋ 打开）。

@@ -33,7 +33,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
-use app::App;
+use app::{App, WindowAction};
 
 #[derive(Debug)]
 enum UserEvent {
@@ -156,6 +156,37 @@ impl Runner {
             // 这里再主动排一次，兜住平台不发 Resized 的情况。
             self.schedule_remote_resize();
             self.request_redraw();
+        }
+    }
+
+    /// 执行自定义标题栏的窗口动作（拖动/最小化/最大化/关闭）。
+    /// 关闭走与 CloseRequested 相同的清理路径。
+    fn apply_window_action(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        self.app.maximized = window.is_maximized();
+        let Some(action) = self.app.window_action.take() else {
+            return;
+        };
+        match action {
+            WindowAction::Drag => {
+                // 最大化时 drag_window 在 Windows 上会先还原再拖，
+                // Linux 行为随窗口管理器；失败不影响使用。
+                let _ = window.drag_window();
+            }
+            WindowAction::Minimize => window.set_minimized(true),
+            WindowAction::ToggleMaximize => {
+                window.set_maximized(!window.is_maximized());
+                self.app.maximized = window.is_maximized();
+                self.request_redraw();
+            }
+            WindowAction::Close => {
+                for tab in &mut self.app.tabs {
+                    tab.close();
+                }
+                event_loop.exit();
+            }
         }
     }
 
@@ -498,8 +529,12 @@ impl ApplicationHandler<UserEvent> for Runner {
         if self.window.is_some() {
             return;
         }
+        // 顶栏即标题栏：Windows/Linux 去掉系统装饰，两栏合一；
+        // macOS 保留原生装饰（红绿灯）。标题仍设，任务栏/Alt-Tab 用。
+        // resizable 保持默认 true，无装饰窗口仍可边缘拉伸。
         let attrs = Window::default_attributes()
             .with_title("TabDesk")
+            .with_decorations(cfg!(target_os = "macos"))
             .with_inner_size(LogicalSize::new(1280.0, 800.0));
         let window = match event_loop.create_window(attrs) {
             Ok(window) => Arc::new(window),
@@ -658,6 +693,7 @@ impl ApplicationHandler<UserEvent> for Runner {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.apply_window_action(event_loop);
         self.apply_fullscreen_request();
 
         let now = Instant::now();

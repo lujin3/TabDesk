@@ -102,6 +102,16 @@ pub struct PasswordPrompt {
     pub remember: bool,
 }
 
+/// 自定义标题栏发给主循环的窗口动作（顶栏即标题栏，无系统装饰）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowAction {
+    /// 拖动顶栏空白处移动窗口。
+    Drag,
+    Minimize,
+    ToggleMaximize,
+    Close,
+}
+
 pub struct App {
     pub store: ProfileStore,
     pub config_path: Option<PathBuf>,
@@ -132,6 +142,10 @@ pub struct App {
     /// 当前是否全屏；fullscreen_request 是给主循环的切换请求。
     pub fullscreen: bool,
     pub fullscreen_request: Option<bool>,
+    /// 自定义标题栏的窗口动作请求，主循环在 about_to_wait 执行。
+    pub window_action: Option<WindowAction>,
+    /// 窗口是否最大化（主循环同步，顶栏最大化/还原图标用）。
+    pub maximized: bool,
 
     /// 键盘/鼠标是否被远程桌面捕获（点击画面进入，Esc 退出）。
     pub captured: bool,
@@ -189,6 +203,8 @@ impl App {
             clipboard: ClipboardHub::new(),
             fullscreen: false,
             fullscreen_request: None,
+            window_action: None,
+            maximized: false,
             captured: false,
             desktop_rect: None,
             desktop_size_px: (1024, 700),
