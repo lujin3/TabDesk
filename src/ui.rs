@@ -397,14 +397,6 @@ fn home(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>) {
     app.desktop_rect = None;
     app.image_rect = None;
 
-    // 背景层次：顶部一条略亮的色带 + 细分隔线，避免整页一片死黑。
-    let full = ui.available_rect_before_wrap();
-    let painter = ui.painter_at(full);
-    painter.rect_filled(
-        egui::Rect::from_min_size(full.min, egui::vec2(full.width(), 168.0)),
-        0.0,
-        egui::Color32::from_rgb(0x14, 0x1a, 0x26),
-    );
     painter.line_segment(
         [
             egui::pos2(full.min.x, full.min.y + 168.0),
