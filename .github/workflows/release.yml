@@ -1,18 +1,26 @@
 name: Release
 
 # 打包发布：
-# - 推送 v* 标签时自动构建三平台并发布到该标签的 Release；
+# - 提交到 main 时自动构建三平台，包在该次 Actions 运行的 Artifacts 里下载；
+# - 推送 v* 标签时自动构建并发布到该标签的 Release；
 # - 手动触发（Actions 页 Run workflow）时填写版本号，构建后创建标签和 Release。
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "发布版本号（例如 v0.1.0）"
+        description: "发布版本号（例如 v0.0.1）"
         required: true
-        default: "v0.1.0"
+        default: "v0.0.1"
+      prerelease:
+        description: "标为 pre-release（beta）"
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
@@ -105,6 +113,8 @@ jobs:
 
   release:
     name: Publish release
+    # 提交到 main 只打包（Artifacts），不发 Release；打标签或手动触发才发布
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -118,9 +128,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
+          PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
           ls -lh dist
+          EXTRA=""
+          if [ "$PRERELEASE" = "true" ]; then EXTRA="--prerelease"; fi
+          case "$TAG" in *-*) EXTRA="--prerelease" ;; esac
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
           else
@@ -128,5 +142,6 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "TabDesk $TAG" \
+              $EXTRA \
               --generate-notes
           fi
