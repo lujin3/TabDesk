@@ -1,0 +1,36 @@
+[package]
+name = "tabdesk"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+description = "跨平台多标签远程桌面管理器（基于 IronRDP）"
+
+[[bin]]
+name = "tabdesk"
+path = "src/main.rs"
+
+[dependencies]
+# RDP 引擎：锁定与 ironrdp-viewer 参考实现一致的版本线。
+# client = ironrdp-client 引擎，rustls = TLS 后端（必须选一个），
+# input = Scancode/Operation/Database，pdu = FastPath 等协议类型。
+ironrdp = { version = "=0.19.0", features = ["client", "rustls", "input", "pdu"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+smallvec = "1"
+
+# 窗口与界面：自己掌控 winit 事件循环（桌面区聚焦时截获原始输入），
+# egui 只负责连接管理/标签栏等管理 UI，画面走 egui-wgpu 纹理。
+winit = "0.30.13"
+egui = "=0.38.1"
+egui-winit = "=0.38.1"
+egui-wgpu = "=0.38.1"
+wgpu = "30"
+pollster = "0.4"
+
+# 配置持久化
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+directories = "6"
+
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

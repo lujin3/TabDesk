@@ -1,0 +1,261 @@
+//! 应用状态：连接列表、标签列表、当前标签、编辑表单、密码输入。
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use crate::profile::{ConnectionProfile, ProfileStore, default_config_path};
+use crate::session::Session;
+
+/// 关闭一个标签后应该选中哪个标签（纯逻辑，便于单测）。
+///
+/// - 关闭的不是当前标签：当前标签索引按移除位置平移；
+/// - 关闭的是当前标签：优先选右侧相邻，其次左侧；
+/// - 没有标签了：None。
+pub fn next_active_after_close(
+    tab_count_before: usize,
+    closed: usize,
+    active: Option<usize>,
+) -> Option<usize> {
+    if tab_count_before <= 1 {
+        return None;
+    }
+    let active = active?;
+    if closed < active {
+        Some(active - 1)
+    } else if closed > active {
+        Some(active)
+    } else if closed + 1 < tab_count_before {
+        Some(closed) // 右侧相邻顶上来，索引不变
+    } else {
+        Some(closed - 1) // 关的是最后一个，选左侧
+    }
+}
+
+/// 新增/编辑连接的表单草稿（数字字段用字符串，方便输入中间状态）。
+#[derive(Debug, Clone)]
+pub struct ProfileForm {
+    /// Some(id) = 编辑已有连接，None = 新增。
+    pub editing_id: Option<String>,
+    pub name: String,
+    pub host: String,
+    pub port: String,
+    pub username: String,
+    pub domain: String,
+    pub width: String,
+    pub height: String,
+}
+
+impl Default for ProfileForm {
+    fn default() -> Self {
+        Self {
+            editing_id: None,
+            name: String::new(),
+            host: String::new(),
+            port: "3389".to_owned(),
+            username: String::new(),
+            domain: String::new(),
+            width: "1920".to_owned(),
+            height: "1080".to_owned(),
+        }
+    }
+}
+
+impl ProfileForm {
+    pub fn from_profile(profile: &ConnectionProfile) -> Self {
+        Self {
+            editing_id: Some(profile.id.clone()),
+            name: profile.name.clone(),
+            host: profile.host.clone(),
+            port: profile.port.to_string(),
+            username: profile.username.clone(),
+            domain: profile.domain.clone(),
+            width: profile.desktop_width.to_string(),
+            height: profile.desktop_height.to_string(),
+        }
+    }
+
+    pub fn to_profile(&self) -> Result<ConnectionProfile, String> {
+        let mut profile = match &self.editing_id {
+            Some(id) => {
+                let mut p = ConnectionProfile::new(self.name.trim(), self.host.trim());
+                p.id = id.clone();
+                p
+            }
+            None => ConnectionProfile::new(self.name.trim(), self.host.trim()),
+        };
+        profile.port = self
+            .port
+            .trim()
+            .parse()
+            .map_err(|_| "端口必须是数字".to_owned())?;
+        profile.username = self.username.trim().to_owned();
+        profile.domain = self.domain.trim().to_owned();
+        profile.desktop_width = self
+            .width
+            .trim()
+            .parse()
+            .map_err(|_| "宽度必须是数字".to_owned())?;
+        profile.desktop_height = self
+            .height
+            .trim()
+            .parse()
+            .map_err(|_| "高度必须是数字".to_owned())?;
+        profile.validate()?;
+        Ok(profile)
+    }
+}
+
+pub struct App {
+    pub store: ProfileStore,
+    pub config_path: Option<PathBuf>,
+    pub tabs: Vec<Session>,
+    pub active_tab: Option<usize>,
+    next_tab_id: u64,
+
+    pub selected_profile: Option<String>,
+    /// 表单打开时为 Some。
+    pub form: Option<ProfileForm>,
+    /// 等待输入密码的连接 id（密码不保存，每次连接临时输入）。
+    pub password_prompt: Option<String>,
+    pub password_input: String,
+
+    /// 键盘/鼠标是否被远程桌面捕获（点击画面进入，Esc 退出）。
+    pub captured: bool,
+    /// 上一帧中央画面区域（egui 逻辑坐标），winit 事件截获靠它判断。
+    pub desktop_rect: Option<egui::Rect>,
+    /// 上一帧画面实际绘制区域（保持宽高比后的矩形），鼠标坐标换算靠它。
+    pub image_rect: Option<egui::Rect>,
+
+    pub texture: Option<egui::TextureHandle>,
+    pub texture_tab_id: Option<u64>,
+    pub texture_frame_version: u64,
+
+    pub message: Option<String>,
+}
+
+impl App {
+    pub fn new() -> Self {
+        let config_path = default_config_path();
+        let store = config_path
+            .as_ref()
+            .and_then(|path| ProfileStore::load_from(path).ok())
+            .unwrap_or_default();
+        Self {
+            store,
+            config_path,
+            tabs: Vec::new(),
+            active_tab: None,
+            next_tab_id: 1,
+            selected_profile: None,
+            form: None,
+            password_prompt: None,
+            password_input: String::new(),
+            captured: false,
+            desktop_rect: None,
+            image_rect: None,
+            texture: None,
+            texture_tab_id: None,
+            texture_frame_version: 0,
+            message: None,
+        }
+    }
+
+    pub fn save_profiles(&mut self) {
+        if let Some(path) = &self.config_path
+            && let Err(e) = self.store.save_to(path)
+        {
+            self.message = Some(format!("保存连接配置失败：{e}"));
+        }
+    }
+
+    pub fn active_session(&mut self) -> Option<&mut Session> {
+        let idx = self.active_tab?;
+        self.tabs.get_mut(idx)
+    }
+
+    /// 打开一个连接标签并切过去。切换前释放旧标签的按键。
+    pub fn open_tab(
+        &mut self,
+        profile: &ConnectionProfile,
+        password: &str,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) {
+        if let Some(session) = self.active_session() {
+            session.release_all();
+        }
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        match Session::spawn(id, profile, password, wake) {
+            Ok(session) => {
+                self.tabs.push(session);
+                self.active_tab = Some(self.tabs.len() - 1);
+                self.captured = false;
+                self.message = None;
+            }
+            Err(e) => {
+                self.message = Some(format!("启动连接失败：{e}"));
+            }
+        }
+    }
+
+    pub fn switch_tab(&mut self, idx: usize) {
+        if idx >= self.tabs.len() || self.active_tab == Some(idx) {
+            return;
+        }
+        if let Some(session) = self.active_session() {
+            session.release_all();
+        }
+        self.active_tab = Some(idx);
+        self.captured = false;
+    }
+
+    pub fn close_tab(&mut self, idx: usize) {
+        if idx >= self.tabs.len() {
+            return;
+        }
+        let mut session = self.tabs.remove(idx);
+        session.close();
+        self.active_tab = next_active_after_close(self.tabs.len() + 1, idx, self.active_tab);
+        self.captured = false;
+        if self.texture_tab_id == Some(session.id) {
+            self.texture = None;
+            self.texture_tab_id = None;
+        }
+    }
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_active_after_close;
+
+    #[test]
+    fn close_active_middle_selects_right_neighbor() {
+        assert_eq!(next_active_after_close(3, 1, Some(1)), Some(1));
+    }
+
+    #[test]
+    fn close_active_last_selects_left_neighbor() {
+        assert_eq!(next_active_after_close(3, 2, Some(2)), Some(1));
+    }
+
+    #[test]
+    fn close_before_active_shifts_index() {
+        assert_eq!(next_active_after_close(3, 0, Some(2)), Some(1));
+    }
+
+    #[test]
+    fn close_after_active_keeps_index() {
+        assert_eq!(next_active_after_close(3, 2, Some(0)), Some(0));
+    }
+
+    #[test]
+    fn close_only_tab_selects_none() {
+        assert_eq!(next_active_after_close(1, 0, Some(0)), None);
+    }
+}
