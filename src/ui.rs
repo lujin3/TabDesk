@@ -202,6 +202,11 @@ fn status_bar(app: &mut App, ui: &mut egui::Ui) {
 fn desktop(app: &mut App, ui: &mut egui::Ui) {
     let rect = ui.available_rect_before_wrap();
     app.desktop_rect = Some(rect);
+    let ppp = ui.ctx().pixels_per_point();
+    app.desktop_size_px = (
+        (rect.width() * ppp).round().clamp(320.0, 65535.0) as u16,
+        (rect.height() * ppp).round().clamp(240.0, 65535.0) as u16,
+    );
 
     let Some(idx) = app.active_tab else {
         app.image_rect = None;
@@ -348,12 +353,6 @@ fn profile_form_window(app: &mut App, ui: &mut egui::Ui) {
                     ui.end_row();
                     ui.label("域（可空）");
                     ui.text_edit_singleline(&mut form.domain);
-                    ui.end_row();
-                    ui.label("桌面宽度");
-                    ui.text_edit_singleline(&mut form.width);
-                    ui.end_row();
-                    ui.label("桌面高度");
-                    ui.text_edit_singleline(&mut form.height);
                     ui.end_row();
                 });
             ui.horizontal(|ui| {

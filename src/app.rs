@@ -44,8 +44,6 @@ pub struct ProfileForm {
     pub port: String,
     pub username: String,
     pub domain: String,
-    pub width: String,
-    pub height: String,
 }
 
 impl Default for ProfileForm {
@@ -57,8 +55,6 @@ impl Default for ProfileForm {
             port: "3389".to_owned(),
             username: String::new(),
             domain: String::new(),
-            width: "1920".to_owned(),
-            height: "1080".to_owned(),
         }
     }
 }
@@ -72,8 +68,6 @@ impl ProfileForm {
             port: profile.port.to_string(),
             username: profile.username.clone(),
             domain: profile.domain.clone(),
-            width: profile.desktop_width.to_string(),
-            height: profile.desktop_height.to_string(),
         }
     }
 
@@ -93,16 +87,6 @@ impl ProfileForm {
             .map_err(|_| "端口必须是数字".to_owned())?;
         profile.username = self.username.trim().to_owned();
         profile.domain = self.domain.trim().to_owned();
-        profile.desktop_width = self
-            .width
-            .trim()
-            .parse()
-            .map_err(|_| "宽度必须是数字".to_owned())?;
-        profile.desktop_height = self
-            .height
-            .trim()
-            .parse()
-            .map_err(|_| "高度必须是数字".to_owned())?;
         profile.validate()?;
         Ok(profile)
     }
@@ -149,6 +133,9 @@ pub struct App {
     pub captured: bool,
     /// 上一帧中央画面区域（egui 逻辑坐标），winit 事件截获靠它判断。
     pub desktop_rect: Option<egui::Rect>,
+    /// 画面区物理像素大小（每帧由 ui 更新），新连接的初始桌面尺寸用它，
+    /// 不用用户在连接配置里填宽高。还没画过时用窗口默认大小估算。
+    pub desktop_size_px: (u16, u16),
     /// 上一帧画面实际绘制区域（保持宽高比后的矩形），鼠标坐标换算靠它。
     pub image_rect: Option<egui::Rect>,
 
@@ -199,6 +186,7 @@ impl App {
             fullscreen_request: None,
             captured: false,
             desktop_rect: None,
+            desktop_size_px: (1024, 700),
             image_rect: None,
             texture: None,
             texture_tab_id: None,
@@ -359,7 +347,14 @@ impl App {
         }
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        match Session::spawn(id, profile, password, wake, self.clipboard.clone()) {
+        match Session::spawn(
+            id,
+            profile,
+            password,
+            self.desktop_size_px,
+            wake,
+            self.clipboard.clone(),
+        ) {
             Ok(session) => {
                 self.tabs.push(session);
                 self.active_tab = Some(self.tabs.len() - 1);
@@ -398,7 +393,14 @@ impl App {
         self.tabs[idx].disconnect();
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        match Session::spawn(id, &profile, password, wake, self.clipboard.clone()) {
+        match Session::spawn(
+            id,
+            &profile,
+            password,
+            self.desktop_size_px,
+            wake,
+            self.clipboard.clone(),
+        ) {
             Ok(session) => {
                 self.tabs[idx] = session;
                 self.active_tab = Some(idx);

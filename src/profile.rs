@@ -20,10 +20,8 @@ pub struct ConnectionProfile {
     pub username: String,
     #[serde(default)]
     pub domain: String,
-    #[serde(default = "default_width")]
-    pub desktop_width: u16,
-    #[serde(default = "default_height")]
-    pub desktop_height: u16,
+    // 桌面尺寸不进配置：连接时按窗口画面区大小定，之后随窗口 resize。
+    // 旧版 profiles.json 里的 desktop_width/height 字段会被 serde 忽略。
 }
 
 fn default_port() -> u16 {
@@ -47,8 +45,6 @@ impl ConnectionProfile {
             port: default_port(),
             username: String::new(),
             domain: String::new(),
-            desktop_width: default_width(),
-            desktop_height: default_height(),
         }
     }
 
@@ -67,9 +63,6 @@ impl ConnectionProfile {
         }
         if self.port == 0 {
             return Err("端口不能为 0".to_owned());
-        }
-        if self.desktop_width < 320 || self.desktop_height < 240 {
-            return Err("桌面尺寸太小（至少 320×240）".to_owned());
         }
         Ok(())
     }

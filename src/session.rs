@@ -124,6 +124,7 @@ impl Session {
         id: u64,
         profile: &ConnectionProfile,
         password: &str,
+        desktop_size: (u16, u16),
         wake: Arc<dyn Fn() + Send + Sync>,
         clipboard: ClipboardHub,
     ) -> anyhow::Result<Self> {
@@ -131,8 +132,8 @@ impl Session {
             .with_destination(Destination::from_parts(profile.host.clone(), profile.port))
             .with_username(profile.username.clone())
             .with_password(password.to_owned())
-            .with_desktop_width(profile.desktop_width)
-            .with_desktop_height(profile.desktop_height)
+            .with_desktop_width(desktop_size.0.max(320))
+            .with_desktop_height(desktop_size.1.max(240))
             // IronRDP 必填的客户端标识，缺了 build() 直接报错。
             .with_client_build(1)
             .with_client_dir(
