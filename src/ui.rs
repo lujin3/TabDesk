@@ -80,6 +80,14 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>
         .frame(egui::Frame::new().fill(BG))
         .show(ui, |ui| {
             if app.show_home {
+                // 连接页也记录画面区大小：新连接的初始桌面尺寸按它定，
+                // 不然会用默认值，远程比例和窗口对不上、两侧留黑边。
+                let rect = ui.available_rect_before_wrap();
+                let ppp = ui.ctx().pixels_per_point();
+                app.desktop_size_px = (
+                    (rect.width() * ppp).round().clamp(320.0, 65535.0) as u16,
+                    (rect.height() * ppp).round().clamp(240.0, 65535.0) as u16,
+                );
                 home(app, ui, wake);
             } else {
                 desktop(app, ui);

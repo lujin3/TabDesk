@@ -666,6 +666,21 @@ impl ApplicationHandler<UserEvent> for Runner {
             self.next_clipboard_poll = now + Duration::from_millis(500);
         }
 
+        // 自适应：连接刚建立/切换标签后，远程桌面尺寸可能和当前画面区
+        // 不一致（初始尺寸、服务端自选分辨率），主动排一次 resize 跟上，
+        // 不用等用户拖窗口。last_sent_resize 防服务端不支持时反复发。
+        if self.pending_resize.is_none() && !self.app.show_home {
+            let target = self.app.desktop_size_px;
+            if let Some(session) = self.app.active_session()
+                && session.status().is_connected()
+                && let Some(current) = session.desktop_size()
+                && current != target
+                && self.last_sent_resize != Some((session.id, target.0, target.1))
+            {
+                self.schedule_remote_resize();
+            }
+        }
+
         let mut wake_at = self.next_clipboard_poll;
         if let Some((deadline, width, height)) = self.pending_resize {
             if now >= deadline {
