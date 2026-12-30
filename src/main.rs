@@ -41,7 +41,7 @@ slint::include_modules!();
 
 /// macOS 保留原生装饰（红绿灯），其余平台顶栏即标题栏。
 const CUSTOM_FRAME: bool = !cfg!(target_os = "macos");
-const BAR_HEIGHT: f32 = 32.0;
+const BAR_HEIGHT: f32 = 36.0;
 
 struct Controller {
     app: App,
@@ -69,6 +69,8 @@ struct Controller {
     key_mods: (bool, bool, bool), // ctrl, alt, shift
     /// 连接页侧边栏过滤：0 全部连接 / 1 已打开。
     home_filter: i32,
+    /// Windows DWM 窗口圆角是否已设置（窗口创建后设置一次）。
+    corner_applied: bool,
 }
 
 impl Controller {
@@ -89,6 +91,7 @@ impl Controller {
             modifiers: keymap::ModifierTracker::default(),
             key_mods: (false, false, false),
             home_filter: 0,
+            corner_applied: false,
         }
     }
 
@@ -146,6 +149,10 @@ impl Controller {
     /// 同步界面状态：签名变了才重建 tab/卡片模型；画面帧按版本更新；
     /// 顺带做resize 防抖到期与自适应尺寸检查。
     fn refresh(&mut self, ui: &AppWindow) {
+        // Windows 无边框窗口圆角：winit 窗口就绪后设置一次。
+        if !self.corner_applied {
+            self.corner_applied = apply_window_corner(ui);
+        }
         // 窗口几何：中央区逻辑尺寸与物理像素桌面尺寸。
         let scale = ui.window().scale_factor().max(0.1);
         self.scale_factor = scale;
@@ -780,6 +787,45 @@ impl i_slint_backend_winit::CustomApplicationHandler for KeyInterceptor {
         }
         i_slint_backend_winit::EventResult::Propagate
     }
+}
+
+/// Windows：用 DWM 给无边框窗口加圆角（Win11 DWMWCP_ROUND）。
+/// 返回是否已成功设置（窗口未就绪时返回 false，refresh 里重试）。
+#[cfg(windows)]
+fn apply_window_corner(ui: &AppWindow) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+    };
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    ui.window()
+        .with_winit_window(|window| {
+            let Ok(handle) = window.window_handle() else {
+                return false;
+            };
+            let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+                return false;
+            };
+            let preference = DWMWCP_ROUND;
+            // SAFETY: hwnd 来自当前窗口的 raw-window-handle，调用期间有效；
+            // pvattribute 指向栈上 i32，cbattribute 为其字节数。
+            let hr = unsafe {
+                DwmSetWindowAttribute(
+                    win32.hwnd.get() as _,
+                    DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                    &preference as *const _ as *const core::ffi::c_void,
+                    core::mem::size_of_val(&preference) as u32,
+                )
+            };
+            hr >= 0
+        })
+        .unwrap_or(false)
+}
+
+/// 非 Windows：macOS 原生装饰自带圆角，Linux 不处理。
+#[cfg(not(windows))]
+fn apply_window_corner(_ui: &AppWindow) -> bool {
+    true
 }
 
 fn main() -> anyhow::Result<()> {
