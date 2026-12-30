@@ -201,7 +201,7 @@ impl Runner {
 
     fn exit_capture(&mut self) {
         if self.app.captured {
-            self.app.captured = false;
+            self.app.end_capture();
             if let Some(session) = self.app.active_session() {
                 session.release_all();
             }
@@ -689,7 +689,7 @@ impl ApplicationHandler<UserEvent> for Runner {
             && !self.app.show_home
             && self.point_in_image(self.cursor_point())
         {
-            self.app.captured = true;
+            self.app.begin_capture();
             self.forward_captured(&event);
             self.request_redraw();
             return;
@@ -729,6 +729,14 @@ impl ApplicationHandler<UserEvent> for Runner {
         }
 
         let mut wake_at = self.next_clipboard_poll;
+        if let Some(captured_at) = self.app.captured_at {
+            let hint_ends_at = captured_at + Duration::from_millis(2500);
+            if now < hint_ends_at {
+                wake_at = wake_at.min(hint_ends_at);
+            } else {
+                self.request_redraw();
+            }
+        }
         if let Some((deadline, width, height)) = self.pending_resize {
             if now >= deadline {
                 self.pending_resize = None;

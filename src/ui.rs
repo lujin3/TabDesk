@@ -16,24 +16,28 @@
 
 use std::sync::Arc;
 
-use crate::app::{App, ProfileForm, WindowAction};
+use crate::app::{App, ProfileForm, WindowAction, capture_hint_visible};
 
-// 亮色主题配色（mockup v3 亮色版）。
-const BG: egui::Color32 = egui::Color32::from_rgb(0xf5, 0xf6, 0xf8);
+// 清爽亮色主题令牌。
+const BG: egui::Color32 = egui::Color32::from_rgb(0xf4, 0xf6, 0xf8);
 const PANEL: egui::Color32 = egui::Color32::from_rgb(0xff, 0xff, 0xff);
 const CARD: egui::Color32 = egui::Color32::from_rgb(0xff, 0xff, 0xff);
-const CARD_HOVER: egui::Color32 = egui::Color32::from_rgb(0xf0, 0xf4, 0xff);
-const BORDER: egui::Color32 = egui::Color32::from_rgb(0xe2, 0xe6, 0xee);
-const PRIMARY: egui::Color32 = egui::Color32::from_rgb(0x2f, 0x6b, 0xff);
-const TEXT: egui::Color32 = egui::Color32::from_rgb(0x1a, 0x22, 0x33);
-const MUTED: egui::Color32 = egui::Color32::from_rgb(0x68, 0x73, 0x8a);
-const FAINT: egui::Color32 = egui::Color32::from_rgb(0x98, 0xa2, 0xb8);
-const GREEN: egui::Color32 = egui::Color32::from_rgb(0x16, 0xa3, 0x4a);
-const RED: egui::Color32 = egui::Color32::from_rgb(0xdc, 0x26, 0x26);
-const TAB_BG: egui::Color32 = egui::Color32::from_rgb(0xee, 0xf1, 0xf6);
-const TAB_ACTIVE: egui::Color32 = egui::Color32::from_rgb(0xe3, 0xec, 0xff);
-/// 远程画面 letterbox 区背景（亮色主题下用浅灰，不用纯黑）。
-const DESKTOP_BG: egui::Color32 = egui::Color32::from_rgb(0xdf, 0xe3, 0xea);
+const CARD_HOVER: egui::Color32 = egui::Color32::from_rgb(0xf7, 0xf9, 0xfc);
+const BORDER: egui::Color32 = egui::Color32::from_rgb(0xe3, 0xe8, 0xf0);
+const PRIMARY: egui::Color32 = egui::Color32::from_rgb(0x39, 0x74, 0xe8);
+const ACCENT_SOFT: egui::Color32 = egui::Color32::from_rgb(0xea, 0xf1, 0xff);
+const TEXT: egui::Color32 = egui::Color32::from_rgb(0x17, 0x20, 0x33);
+const MUTED: egui::Color32 = egui::Color32::from_rgb(0x66, 0x70, 0x85);
+const FAINT: egui::Color32 = egui::Color32::from_rgb(0x98, 0xa2, 0xb3);
+const GREEN: egui::Color32 = egui::Color32::from_rgb(0x21, 0x96, 0x53);
+const WARNING: egui::Color32 = egui::Color32::from_rgb(0xc9, 0x89, 0x18);
+const RED: egui::Color32 = egui::Color32::from_rgb(0xc8, 0x3b, 0x47);
+const TAB_BG: egui::Color32 = egui::Color32::from_rgb(0xf7, 0xf9, 0xfc);
+const TAB_ACTIVE: egui::Color32 = ACCENT_SOFT;
+/// 远程画面 letterbox 区背景，承托远程桌面深色内容。
+const DESKTOP_BG: egui::Color32 = egui::Color32::from_rgb(0x17, 0x1b, 0x22);
+const DANGER_SOFT: egui::Color32 = egui::Color32::from_rgb(0xff, 0xf0, 0xf1);
+const SUCCESS_SOFT: egui::Color32 = egui::Color32::from_rgb(0xec, 0xf8, 0xf0);
 
 const AVATAR_COLORS: [egui::Color32; 6] = [
     egui::Color32::from_rgb(0x4f, 0x8c, 0xff),
@@ -53,7 +57,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>
         .pointer_pos
         .map(|p| p.y)
         .or_else(|| ui.ctx().pointer_hover_pos().map(|p| p.y));
-    let reveal_top = pointer_y.is_some_and(|y| y < 56.0);
+    let reveal_top = pointer_y.is_some_and(|y| y < 42.0);
     if app.fullscreen {
         if reveal_top {
             let width = ui.ctx().content_rect().width();
@@ -64,7 +68,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>
                     egui::Frame::new()
                         .fill(PANEL)
                         .stroke(egui::Stroke::new(1.0, BORDER))
-                        .inner_margin(egui::Margin::symmetric(12, 7))
+                        .inner_margin(egui::Margin::symmetric(12, 4))
                         .show(ui, |ui| {
                             ui.set_width(width - 24.0);
                             tab_bar(app, ui, wake);
@@ -121,6 +125,7 @@ fn apply_theme(ctx: &egui::Context) {
         v.faint_bg_color = CARD;
         v.hyperlink_color = PRIMARY;
         v.error_fg_color = RED;
+        v.warn_fg_color = WARNING;
         v.selection.bg_fill = PRIMARY;
         v.selection.stroke = egui::Stroke::new(1.0, egui::Color32::WHITE);
         for w in [
@@ -136,14 +141,12 @@ fn apply_theme(ctx: &egui::Context) {
         v.widgets.inactive.bg_fill = TAB_BG;
         v.widgets.inactive.weak_bg_fill = TAB_BG;
         v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, BORDER);
-        v.widgets.hovered.bg_fill = egui::Color32::from_rgb(0xe8, 0xee, 0xf8);
-        v.widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(0xe8, 0xee, 0xf8);
-        v.widgets.hovered.bg_stroke =
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(0x9d, 0xbe, 0xff));
-        v.widgets.active.bg_fill = TAB_ACTIVE;
-        v.widgets.active.weak_bg_fill = TAB_ACTIVE;
-        v.widgets.active.bg_stroke =
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(0x9d, 0xbe, 0xff));
+        v.widgets.hovered.bg_fill = ACCENT_SOFT;
+        v.widgets.hovered.weak_bg_fill = ACCENT_SOFT;
+        v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, PRIMARY);
+        v.widgets.active.bg_fill = ACCENT_SOFT;
+        v.widgets.active.weak_bg_fill = ACCENT_SOFT;
+        v.widgets.active.bg_stroke = egui::Stroke::new(1.0, PRIMARY);
         v.widgets.noninteractive.bg_fill = PANEL;
         v.widgets.noninteractive.weak_bg_fill = PANEL;
         v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, BORDER);
@@ -153,18 +156,18 @@ fn apply_theme(ctx: &egui::Context) {
         v.warn_fg_color = egui::Color32::from_rgb(0xd9, 0x77, 0x06);
 
         style.spacing.item_spacing = egui::vec2(8.0, 8.0);
-        style.spacing.button_padding = egui::vec2(12.0, 7.0);
-        style.spacing.window_margin = egui::Margin::same(20);
+        style.spacing.button_padding = egui::vec2(10.0, 5.0);
+        style.spacing.window_margin = egui::Margin::same(18);
         use egui::{FontFamily::Proportional, FontId, TextStyle};
         style
             .text_styles
-            .insert(TextStyle::Body, FontId::new(14.5, Proportional));
+            .insert(TextStyle::Body, FontId::new(14.0, Proportional));
         style
             .text_styles
-            .insert(TextStyle::Button, FontId::new(14.0, Proportional));
+            .insert(TextStyle::Button, FontId::new(13.5, Proportional));
         style
             .text_styles
-            .insert(TextStyle::Heading, FontId::new(20.0, Proportional));
+            .insert(TextStyle::Heading, FontId::new(23.0, Proportional));
         style
             .text_styles
             .insert(TextStyle::Small, FontId::new(12.0, Proportional));
@@ -178,9 +181,9 @@ const CUSTOM_TITLEBAR: bool = cfg!(not(target_os = "macos"));
 fn tab_bar(app: &mut App, ui: &mut egui::Ui, _wake: &Arc<dyn Fn() + Send + Sync>) {
     // 标题栏拖动：先在整行背景注册 interact，控件后画、优先响应；
     // 最后用按下位置排除控件区域，避免点 tab/按钮时误触发拖动/双击。
-    // 只取顶栏行高（32），不能用整个可用区，否则 interact 会盖住中央区。
+    // 只取顶栏行高，不能用整个可用区，否则 interact 会盖住中央区。
     let avail = ui.available_rect_before_wrap();
-    let bar_rect = egui::Rect::from_min_size(avail.min, egui::vec2(avail.width(), 32.0));
+    let bar_rect = egui::Rect::from_min_size(avail.min, egui::vec2(avail.width(), 28.0));
     let drag_response = if CUSTOM_TITLEBAR && !app.fullscreen {
         Some(ui.interact(
             bar_rect,
@@ -194,7 +197,7 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, _wake: &Arc<dyn Fn() + Send + Sync>
 
     ui.horizontal(|ui| {
         // Logo 块。
-        let (logo_rect, _) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
+        let (logo_rect, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
         control_rects.push(logo_rect);
         let painter = ui.painter();
         painter.rect_filled(logo_rect, 7.0, PRIMARY);
@@ -220,30 +223,31 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, _wake: &Arc<dyn Fn() + Send + Sync>
             // 自定义 tab：状态点颜色 + 标题，高亮底色。
             let font = egui::FontId::proportional(14.0);
             let text_color = if is_active { TEXT } else { MUTED };
-            let galley = ui
-                .painter()
-                .layout_no_wrap(session.title.clone(), font, text_color);
-            let tab_size = egui::vec2(galley.size().x + 38.0, 32.0);
+            let max_title_width = (ui.available_width() - 150.0).clamp(72.0, 180.0);
+            let galley =
+                ui.painter()
+                    .layout(session.title.clone(), font, text_color, max_title_width);
+            let tab_size = egui::vec2(galley.size().x + 36.0, 28.0);
             let (tab_rect, tab_response) = ui.allocate_exact_size(tab_size, egui::Sense::click());
             control_rects.push(tab_rect);
             let painter = ui.painter_at(tab_rect);
-            painter.rect_filled(tab_rect, 9.0, if is_active { TAB_ACTIVE } else { TAB_BG });
+            painter.rect_filled(tab_rect, 8.0, if is_active { TAB_ACTIVE } else { TAB_BG });
             if is_active {
                 painter.rect_stroke(
                     tab_rect,
-                    9.0,
-                    egui::Stroke::new(1.0, egui::Color32::from_rgb(0x9d, 0xbe, 0xff)),
+                    8.0,
+                    egui::Stroke::new(1.0, PRIMARY),
                     egui::StrokeKind::Inside,
                 );
             }
             painter.circle_filled(
-                egui::pos2(tab_rect.min.x + 14.0, tab_rect.center().y),
-                4.0,
+                egui::pos2(tab_rect.min.x + 13.0, tab_rect.center().y),
+                3.5,
                 dot_color,
             );
             painter.galley(
                 egui::pos2(
-                    tab_rect.min.x + 24.0,
+                    tab_rect.min.x + 22.0,
                     tab_rect.center().y - galley.size().y / 2.0,
                 ),
                 galley,
@@ -264,7 +268,8 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, _wake: &Arc<dyn Fn() + Send + Sync>
                 egui::Button::new(egui::RichText::new("×").color(MUTED))
                     .fill(egui::Color32::TRANSPARENT)
                     .stroke(egui::Stroke::NONE)
-                    .corner_radius(7.0),
+                    .corner_radius(7.0)
+                    .min_size(egui::vec2(28.0, 28.0)),
             );
             control_rects.push(close_response.rect);
             if close_response.on_hover_text("关闭标签").clicked() {
@@ -282,12 +287,9 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, _wake: &Arc<dyn Fn() + Send + Sync>
         if app.show_home {
             let response = ui.add(
                 egui::Button::new(egui::RichText::new("新连接").color(TEXT))
-                    .fill(TAB_ACTIVE)
-                    .stroke(egui::Stroke::new(
-                        1.0,
-                        egui::Color32::from_rgb(0x9d, 0xbe, 0xff),
-                    ))
-                    .corner_radius(9.0),
+                    .fill(ACCENT_SOFT)
+                    .stroke(egui::Stroke::new(1.0, PRIMARY))
+                    .corner_radius(8.0),
             );
             control_rects.push(response.rect);
             if !app.tabs.is_empty() {
@@ -313,8 +315,8 @@ fn tab_bar(app: &mut App, ui: &mut egui::Ui, _wake: &Arc<dyn Fn() + Send + Sync>
             )
             .fill(PRIMARY)
             .stroke(egui::Stroke::NONE)
-            .corner_radius(9.0)
-            .min_size(egui::vec2(32.0, 32.0)),
+            .corner_radius(8.0)
+            .min_size(egui::vec2(28.0, 28.0)),
         );
         control_rects.push(plus.rect);
         if plus.on_hover_text("新连接").clicked() {
@@ -374,31 +376,70 @@ fn window_button(
     is_close: bool,
     control_rects: &mut Vec<egui::Rect>,
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(44.0, 32.0), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(40.0, 28.0), egui::Sense::click());
     control_rects.push(rect);
     let painter = ui.painter_at(rect);
     if response.hovered() {
         painter.rect_filled(
             rect,
-            7.0,
+            6.0,
             if is_close {
-                egui::Color32::from_rgb(0xe8, 0x11, 0x23)
+                egui::Color32::from_rgb(0xc8, 0x3b, 0x47)
             } else {
                 TAB_BG
             },
         );
     }
-    painter.text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        icon,
-        egui::FontId::proportional(13.0),
-        if response.hovered() && is_close {
-            egui::Color32::WHITE
-        } else {
-            MUTED
-        },
-    );
+    let color = if response.hovered() && is_close {
+        egui::Color32::WHITE
+    } else {
+        MUTED
+    };
+    let center = rect.center();
+    let stroke = egui::Stroke::new(1.4, color);
+    match icon {
+        "—" => {
+            painter.line_segment(
+                [
+                    center + egui::vec2(-5.0, 4.0),
+                    center + egui::vec2(5.0, 4.0),
+                ],
+                stroke,
+            );
+        }
+        "□" => {
+            painter.rect_stroke(
+                egui::Rect::from_center_size(center, egui::vec2(10.0, 10.0)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        "❐" => {
+            let back =
+                egui::Rect::from_center_size(center + egui::vec2(-2.0, 2.0), egui::vec2(8.0, 8.0));
+            let front =
+                egui::Rect::from_center_size(center + egui::vec2(2.0, -2.0), egui::vec2(8.0, 8.0));
+            painter.rect_stroke(back, 1.0, stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(front, 1.0, stroke, egui::StrokeKind::Inside);
+        }
+        _ => {
+            painter.line_segment(
+                [
+                    center + egui::vec2(-4.0, -4.0),
+                    center + egui::vec2(4.0, 4.0),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    center + egui::vec2(4.0, -4.0),
+                    center + egui::vec2(-4.0, 4.0),
+                ],
+                stroke,
+            );
+        }
+    }
     response
 }
 
@@ -438,11 +479,11 @@ fn home(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>) {
                     });
                     if let Some(hint) = &app.secret_unavailable {
                         ui.add_space(8.0);
-                        ui.colored_label(RED, hint);
+                        error_banner(ui, hint);
                     }
                     if let Some(message) = &app.message {
                         ui.add_space(8.0);
-                        ui.colored_label(RED, message);
+                        error_banner(ui, message);
                     }
                     ui.add_space(28.0);
                     card_grid(app, ui, wake, content_w);
@@ -544,26 +585,35 @@ fn profile_card(
         egui::Color32::WHITE,
     );
 
-    let name = truncate(profile.title(), 9);
-    let name_font = egui::FontId::proportional(16.0);
-    let name_galley = painter.layout_no_wrap(name, name_font, TEXT);
-    let name_pos = rect.min + egui::vec2(64.0, 17.0);
-    let name_w = name_galley.size().x;
+    let name_max_width = (size.x - 142.0).max(72.0);
+    let name_galley = painter.layout(
+        profile.title().to_owned(),
+        egui::FontId::proportional(15.0),
+        TEXT,
+        name_max_width,
+    );
+    let name_pos = rect.min + egui::vec2(64.0, 15.0);
+    let name_width = name_galley.size().x;
     painter.galley(name_pos, name_galley, TEXT);
     painter.circle_filled(
-        name_pos + egui::vec2(name_w + 12.0, 9.0),
+        rect.min + egui::vec2(68.0 + name_max_width.min(name_width), 23.0),
         4.0,
         if connected { GREEN } else { FAINT },
     );
+
+    let host_rect = egui::Rect::from_min_size(
+        rect.min + egui::vec2(64.0, 39.0),
+        egui::vec2((size.x - 82.0).max(100.0), 18.0),
+    );
     painter.text(
-        rect.min + egui::vec2(64.0, 41.0),
+        host_rect.left_top(),
         egui::Align2::LEFT_TOP,
-        truncate(&format!("{}:{}", profile.host, profile.port), 24),
+        truncate(&format!("{}:{}", profile.host, profile.port), 40),
         egui::FontId::proportional(12.5),
         MUTED,
     );
 
-    // 分隔线 + 第二行：账号信息左、已打开徽章右。
+    // 分隔线 + 元信息区：右侧为已打开徽章，账号区域按剩余宽度截断。
     painter.line_segment(
         [
             rect.min + egui::vec2(16.0, 72.0),
@@ -583,21 +633,26 @@ fn profile_card(
     } else {
         account
     };
+    let account_width = if open_tab.is_some() {
+        size.x - 126.0
+    } else {
+        size.x - 32.0
+    };
     if !meta.is_empty() {
-        painter.text(
-            rect.min + egui::vec2(16.0, 98.0),
-            egui::Align2::LEFT_TOP,
-            truncate(&meta, 20),
-            egui::FontId::proportional(12.5),
-            FAINT,
+        let galley = painter.layout(
+            meta,
+            egui::FontId::proportional(12.0),
+            MUTED,
+            account_width.max(80.0),
         );
+        painter.galley(rect.min + egui::vec2(16.0, 94.0), galley, MUTED);
     }
     if open_tab.is_some() {
         let badge = egui::Rect::from_min_size(
-            rect.min + egui::vec2(size.x - 102.0, 94.0),
-            egui::vec2(86.0, 22.0),
+            rect.min + egui::vec2(size.x - 102.0, 91.0),
+            egui::vec2(86.0, 24.0),
         );
-        painter.rect_filled(badge, 11.0, egui::Color32::from_rgb(0xdc, 0xfc, 0xe7));
+        painter.rect_filled(badge, 12.0, SUCCESS_SOFT);
         painter.text(
             badge.center(),
             egui::Align2::CENTER_CENTER,
@@ -607,25 +662,23 @@ fn profile_card(
         );
     }
 
-    // 右上角文字按钮（不用图标字体，避免豆腐框）；后注册盖在卡片点击之上。
+    // 右上角文字按钮后注册，保证操作优先于整卡片点击。
     let mut action = None;
-    for (label, offset_x, hover_color, make_action) in [
-        (
-            "编辑",
-            88.0,
-            TEXT,
-            CardAction::Edit as fn(String) -> CardAction,
-        ),
-        (
-            "删除",
-            48.0,
-            RED,
-            CardAction::Delete as fn(String) -> CardAction,
-        ),
+    for (label, hover_color, make_action) in [
+        ("编辑", TEXT, CardAction::Edit as fn(String) -> CardAction),
+        ("删除", RED, CardAction::Delete as fn(String) -> CardAction),
     ] {
         let btn_rect = egui::Rect::from_min_size(
-            rect.min + egui::vec2(size.x - offset_x, 14.0),
-            egui::vec2(40.0, 24.0),
+            rect.min
+                + egui::vec2(
+                    if label == "编辑" {
+                        size.x - 88.0
+                    } else {
+                        size.x - 48.0
+                    },
+                    12.0,
+                ),
+            egui::vec2(40.0, 28.0),
         );
         let btn = ui.interact(
             btn_rect,
@@ -783,14 +836,25 @@ fn desktop(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>)
 
     let Some((frame_w, frame_h)) = frame_size else {
         app.image_rect = None;
-        let status = session.status().label();
-        painter.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            status,
-            egui::FontId::proportional(16.0),
-            MUTED,
-        );
+        let status = session.status();
+        if matches!(status, crate::session::SessionStatus::Connecting) {
+            ui.centered_and_justified(|ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add(egui::Spinner::new().size(24.0));
+                    ui.add_space(10.0);
+                    ui.colored_label(egui::Color32::WHITE, "正在连接…");
+                });
+            });
+        } else {
+            let painter = ui.painter();
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                status.label(),
+                egui::FontId::proportional(15.0),
+                egui::Color32::WHITE,
+            );
+        }
         return;
     };
 
@@ -808,6 +872,29 @@ fn desktop(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>)
             egui::Color32::WHITE,
         );
     }
+    if app.captured
+        && app
+            .captured_at
+            .is_some_and(|started| capture_hint_visible(started, std::time::Instant::now()))
+    {
+        let hint_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.center().x, rect.bottom() - 34.0),
+            egui::vec2(248.0, 36.0),
+        );
+        painter.rect_filled(
+            hint_rect,
+            9.0,
+            egui::Color32::from_rgba_unmultiplied(0x20, 0x27, 0x32, 220),
+        );
+        painter.text(
+            hint_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "正在控制远程桌面 · 按 Esc 退出",
+            egui::FontId::proportional(12.5),
+            egui::Color32::WHITE,
+        );
+    }
+
     // 已断开/失败时在画面上盖一层状态提示（最后一帧保留在下面）。
     let status = session.status();
     if status.is_terminal() {
@@ -817,7 +904,7 @@ fn desktop(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>)
             egui::Color32::from_rgba_unmultiplied(0x11, 0x15, 0x1d, 0xc0),
         );
         let label = status.label().to_owned();
-        egui::Area::new(egui::Id::unique("reconnect-overlay"))
+        egui::Area::new(egui::Id::unique(("reconnect-overlay", session_id)))
             .fixed_pos(rect.center() - egui::vec2(110.0, 52.0))
             .order(egui::Order::Foreground)
             .show(ui.ctx(), |ui| {
@@ -833,7 +920,7 @@ fn desktop(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>)
                         egui::Button::new(egui::RichText::new("重连").color(egui::Color32::WHITE))
                             .fill(PRIMARY)
                             .stroke(egui::Stroke::NONE)
-                            .corner_radius(9.0)
+                            .corner_radius(10.0)
                             .min_size(egui::vec2(120.0, 36.0)),
                     );
                     if btn.clicked() {
@@ -845,9 +932,27 @@ fn desktop(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send + Sync>)
     }
 }
 
+fn error_banner(ui: &mut egui::Ui, message: &str) {
+    egui::Frame::new()
+        .fill(DANGER_SOFT)
+        .stroke(egui::Stroke::new(
+            1.0,
+            egui::Color32::from_rgb(0xf1, 0xc8, 0xcc),
+        ))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.colored_label(RED, message);
+        });
+}
+
 fn field(ui: &mut egui::Ui, label: &str, value: &mut String) {
     ui.colored_label(MUTED, egui::RichText::new(label).size(12.5));
-    ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY));
+    ui.add(
+        egui::TextEdit::singleline(value)
+            .desired_width(f32::INFINITY)
+            .min_size(egui::vec2(0.0, 32.0)),
+    );
     ui.add_space(4.0);
 }
 
@@ -881,12 +986,13 @@ fn profile_form_window(app: &mut App, ui: &mut egui::Ui) {
             field(ui, "名称", &mut form.name);
             field(ui, "主机", &mut form.host);
             ui.horizontal(|ui| {
+                let available = ui.available_width();
                 ui.vertical(|ui| {
-                    ui.set_width(200.0);
+                    ui.set_width(available * 0.64);
                     field(ui, "用户名", &mut form.username);
                 });
                 ui.vertical(|ui| {
-                    ui.set_width(120.0);
+                    ui.set_width((available * 0.36 - 8.0).max(96.0));
                     field(ui, "端口", &mut form.port);
                 });
             });
@@ -905,7 +1011,7 @@ fn profile_form_window(app: &mut App, ui: &mut egui::Ui) {
                 clear_password = true;
             }
             if let Some(message) = &app.message {
-                ui.colored_label(RED, message);
+                error_banner(ui, message);
             }
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1020,7 +1126,7 @@ fn password_window(app: &mut App, ui: &mut egui::Ui, wake: &Arc<dyn Fn() + Send 
                 ui.checkbox(&mut p.remember, "记住密码");
             }
             if let Some(hint) = &app.secret_unavailable {
-                ui.colored_label(RED, hint);
+                error_banner(ui, hint);
             }
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

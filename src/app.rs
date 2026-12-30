@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use crate::clipboard::ClipboardHub;
 use crate::profile::{ConnectionProfile, ProfileStore, default_config_path};
@@ -149,6 +150,8 @@ pub struct App {
 
     /// 键盘/鼠标是否被远程桌面捕获（点击画面进入，Esc 退出）。
     pub captured: bool,
+    /// 输入捕获开始时间，用于短暂提示的淡出。
+    pub captured_at: Option<Instant>,
     /// 上一帧中央画面区域（egui 逻辑坐标），winit 事件截获靠它判断。
     pub desktop_rect: Option<egui::Rect>,
     /// 画面区物理像素大小（每帧由 ui 更新），新连接的初始桌面尺寸用它，
@@ -162,6 +165,10 @@ pub struct App {
     pub texture_frame_version: u64,
 
     pub message: Option<String>,
+}
+
+pub fn capture_hint_visible(started: Instant, now: Instant) -> bool {
+    now.duration_since(started) < std::time::Duration::from_millis(2500)
 }
 
 impl App {
@@ -206,6 +213,7 @@ impl App {
             window_action: None,
             maximized: false,
             captured: false,
+            captured_at: None,
             desktop_rect: None,
             desktop_size_px: (1024, 700),
             image_rect: None,
@@ -377,7 +385,7 @@ impl App {
                 self.tabs.push(session);
                 self.active_tab = Some(self.tabs.len() - 1);
                 self.show_home = false;
-                self.captured = false;
+                self.end_capture();
                 self.message = None;
                 self.clipboard.set_active(Some(id));
             }
@@ -413,7 +421,7 @@ impl App {
                 self.tabs[idx] = session;
                 self.active_tab = Some(idx);
                 self.show_home = false;
-                self.captured = false;
+                self.end_capture();
                 self.message = None;
                 self.texture = None;
                 self.texture_tab_id = None;
@@ -437,7 +445,7 @@ impl App {
             session.release_all();
         }
         self.active_tab = Some(idx);
-        self.captured = false;
+        self.end_capture();
         let tab_id = self.tabs[idx].id;
         self.clipboard.set_active(Some(tab_id));
     }
@@ -449,7 +457,7 @@ impl App {
         let mut session = self.tabs.remove(idx);
         session.close();
         self.active_tab = next_active_after_close(self.tabs.len() + 1, idx, self.active_tab);
-        self.captured = false;
+        self.end_capture();
         if self.texture_tab_id == Some(session.id) {
             self.texture = None;
             self.texture_tab_id = None;
@@ -462,6 +470,16 @@ impl App {
     }
 
     /// 请求切换全屏（主循环在下一帧执行并回写 fullscreen）。
+    pub fn begin_capture(&mut self) {
+        self.captured = true;
+        self.captured_at = Some(Instant::now());
+    }
+
+    pub fn end_capture(&mut self) {
+        self.captured = false;
+        self.captured_at = None;
+    }
+
     pub fn request_toggle_fullscreen(&mut self) {
         self.fullscreen_request = Some(!self.fullscreen);
     }
@@ -475,7 +493,21 @@ impl Default for App {
 
 #[cfg(test)]
 mod tests {
-    use super::next_active_after_close;
+    use super::{capture_hint_visible, next_active_after_close};
+    use std::time::Instant;
+
+    #[test]
+    fn capture_hint_is_visible_only_for_two_and_a_half_seconds() {
+        let started = Instant::now();
+        assert!(capture_hint_visible(
+            started,
+            started + std::time::Duration::from_secs(2)
+        ));
+        assert!(!capture_hint_visible(
+            started,
+            started + std::time::Duration::from_millis(2500)
+        ));
+    }
 
     #[test]
     fn close_active_middle_selects_right_neighbor() {
