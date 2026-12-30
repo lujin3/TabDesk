@@ -3,10 +3,8 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
 
-use crate::clipboard::ClipboardHub;
-use crate::profile::{ConnectionProfile, ProfileStore, default_config_path};
+use crate::profile::{ConnectionProfile, DisplayMode, ProfileStore, default_config_path};
 use crate::secret::{SecretStore, apply_remember, default_store};
 use crate::session::Session;
 
@@ -45,6 +43,13 @@ pub struct ProfileForm {
     pub port: String,
     pub username: String,
     pub domain: String,
+    /// 「记住密码」勾选：已记住时取消勾选保存会清除；
+    /// 未记住时勾选表示下次输密码时默认记住（密码框预勾选）。
+    pub remember: bool,
+    pub display_mode: DisplayMode,
+    pub custom_width: String,
+    pub custom_height: String,
+    pub scale_percent: u32,
 }
 
 impl Default for ProfileForm {
@@ -56,6 +61,11 @@ impl Default for ProfileForm {
             port: "3389".to_owned(),
             username: String::new(),
             domain: String::new(),
+            remember: false,
+            display_mode: DisplayMode::default(),
+            custom_width: "1920".to_owned(),
+            custom_height: "1080".to_owned(),
+            scale_percent: 100,
         }
     }
 }
@@ -69,6 +79,11 @@ impl ProfileForm {
             port: profile.port.to_string(),
             username: profile.username.clone(),
             domain: profile.domain.clone(),
+            remember: false,
+            display_mode: profile.display_mode,
+            custom_width: profile.custom_width.to_string(),
+            custom_height: profile.custom_height.to_string(),
+            scale_percent: profile.scale_percent,
         }
     }
 
@@ -88,6 +103,18 @@ impl ProfileForm {
             .map_err(|_| "端口必须是数字".to_owned())?;
         profile.username = self.username.trim().to_owned();
         profile.domain = self.domain.trim().to_owned();
+        profile.display_mode = self.display_mode;
+        profile.custom_width = self
+            .custom_width
+            .trim()
+            .parse()
+            .map_err(|_| "自定义宽度必须是数字".to_owned())?;
+        profile.custom_height = self
+            .custom_height
+            .trim()
+            .parse()
+            .map_err(|_| "自定义高度必须是数字".to_owned())?;
+        profile.scale_percent = self.scale_percent;
         profile.validate()?;
         Ok(profile)
     }
@@ -103,16 +130,6 @@ pub struct PasswordPrompt {
     pub remember: bool,
 }
 
-/// 自定义标题栏发给主循环的窗口动作（顶栏即标题栏，无系统装饰）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WindowAction {
-    /// 拖动顶栏空白处移动窗口。
-    Drag,
-    Minimize,
-    ToggleMaximize,
-    Close,
-}
-
 pub struct App {
     pub store: ProfileStore,
     pub config_path: Option<PathBuf>,
@@ -122,9 +139,6 @@ pub struct App {
 
     /// 是否显示「新连接」卡片页（点顶部 ＋ 打开；切到桌面 tab 时关闭）。
     pub show_home: bool,
-    /// 鼠标位置（egui 逻辑坐标），main.rs 在 CursorMoved 时写入；
-    /// 捕获状态下 egui 收不到 pointer，全屏唤出顶栏靠它。
-    pub pointer_pos: Option<egui::Pos2>,
     /// 表单打开时为 Some。
     pub form: Option<ProfileForm>,
     /// 等待输入密码的连接（密码不进 profiles.json；
@@ -137,38 +151,22 @@ pub struct App {
     /// 钥匙串不可用时的说明（界面提示，降级为每次手动输入）。
     pub secret_unavailable: Option<String>,
 
-    /// 多标签共享的剪贴板协调器（只同步当前标签）。
-    pub clipboard: ClipboardHub,
-
-    /// 当前是否全屏；fullscreen_request 是给主循环的切换请求。
+    /// 当前是否全屏（main.rs 同步窗口状态）。
     pub fullscreen: bool,
-    pub fullscreen_request: Option<bool>,
-    /// 自定义标题栏的窗口动作请求，主循环在 about_to_wait 执行。
-    pub window_action: Option<WindowAction>,
-    /// 窗口是否最大化（主循环同步，顶栏最大化/还原图标用）。
-    pub maximized: bool,
+    /// 表单里勾了「记住密码」但还没存过密码的连接 id：
+    /// 密码框打开时预勾选，存/删密码后清掉。
+    pub remember_pref: HashSet<String>,
 
     /// 键盘/鼠标是否被远程桌面捕获（点击画面进入，Esc 退出）。
     pub captured: bool,
-    /// 输入捕获开始时间，用于短暂提示的淡出。
-    pub captured_at: Option<Instant>,
-    /// 上一帧中央画面区域（egui 逻辑坐标），winit 事件截获靠它判断。
-    pub desktop_rect: Option<egui::Rect>,
-    /// 画面区物理像素大小（每帧由 ui 更新），新连接的初始桌面尺寸用它，
-    /// 不用用户在连接配置里填宽高。还没画过时用窗口默认大小估算。
+    /// 画面区物理像素大小（main.rs 按窗口尺寸更新），新连接的初始
+    /// 桌面尺寸用它，不用用户在连接配置里填宽高。
     pub desktop_size_px: (u16, u16),
-    /// 上一帧画面实际绘制区域（保持宽高比后的矩形），鼠标坐标换算靠它。
-    pub image_rect: Option<egui::Rect>,
-
-    pub texture: Option<egui::TextureHandle>,
-    pub texture_tab_id: Option<u64>,
-    pub texture_frame_version: u64,
+    /// 本机屏幕分辨率（main.rs 从窗口所在显示器更新），
+    /// 「屏幕分辨率」模式连接时用；拿不到时退回窗口尺寸。
+    pub screen_size_px: (u16, u16),
 
     pub message: Option<String>,
-}
-
-pub fn capture_hint_visible(started: Instant, now: Instant) -> bool {
-    now.duration_since(started) < std::time::Duration::from_millis(2500)
 }
 
 impl App {
@@ -200,26 +198,17 @@ impl App {
             active_tab: None,
             next_tab_id: 1,
             show_home: true,
-            pointer_pos: None,
             form: None,
             password_prompt: None,
             password_input: String::new(),
             secret_store,
             remembered,
             secret_unavailable,
-            clipboard: ClipboardHub::new(),
             fullscreen: false,
-            fullscreen_request: None,
-            window_action: None,
-            maximized: false,
+            remember_pref: HashSet::new(),
             captured: false,
-            captured_at: None,
-            desktop_rect: None,
             desktop_size_px: (1024, 700),
-            image_rect: None,
-            texture: None,
-            texture_tab_id: None,
-            texture_frame_version: 0,
+            screen_size_px: (1920, 1080),
             message: None,
         }
     }
@@ -266,7 +255,7 @@ impl App {
         self.password_prompt = Some(PasswordPrompt {
             profile_id: profile_id.to_owned(),
             reconnect_tab: None,
-            remember: false,
+            remember: self.remember_pref.contains(profile_id),
         });
         self.password_input.clear();
     }
@@ -292,10 +281,11 @@ impl App {
                 }
             }
         }
+        let remember = self.remember_pref.contains(&profile.id);
         self.password_prompt = Some(PasswordPrompt {
             profile_id: profile.id,
             reconnect_tab: Some(idx),
-            remember: false,
+            remember,
         });
         self.password_input.clear();
     }
@@ -307,6 +297,7 @@ impl App {
             return;
         };
         let password = std::mem::take(&mut self.password_input);
+        self.remember_pref.remove(&prompt.profile_id);
         match apply_remember(
             self.secret_store.as_ref(),
             &prompt.profile_id,
@@ -345,6 +336,7 @@ impl App {
         self.store.profiles.retain(|p| p.id != profile_id);
         let _ = self.secret_store.delete(profile_id);
         self.remembered.remove(profile_id);
+        self.remember_pref.remove(profile_id);
         self.save_profiles();
     }
 
@@ -353,11 +345,24 @@ impl App {
         match self.secret_store.delete(profile_id) {
             Ok(()) => {
                 self.remembered.remove(profile_id);
+                self.remember_pref.remove(profile_id);
                 self.message = None;
             }
             Err(e) => {
                 self.message = Some(format!("清除记住的密码失败：{e}"));
             }
+        }
+    }
+
+    /// 按显示模式定连接初始桌面尺寸。
+    pub fn initial_desktop_size(&self, profile: &ConnectionProfile) -> (u16, u16) {
+        match profile.display_mode {
+            DisplayMode::FitWindow => self.desktop_size_px,
+            DisplayMode::CustomStretch | DisplayMode::CustomFixed => (
+                profile.custom_width.max(320),
+                profile.custom_height.max(240),
+            ),
+            DisplayMode::ScreenStretch | DisplayMode::ScreenFixed => self.screen_size_px,
         }
     }
 
@@ -377,9 +382,8 @@ impl App {
             id,
             profile,
             password,
-            self.desktop_size_px,
+            self.initial_desktop_size(profile),
             wake,
-            self.clipboard.clone(),
         ) {
             Ok(session) => {
                 self.tabs.push(session);
@@ -387,7 +391,6 @@ impl App {
                 self.show_home = false;
                 self.end_capture();
                 self.message = None;
-                self.clipboard.set_active(Some(id));
             }
             Err(e) => {
                 self.message = Some(format!("启动连接失败：{e}"));
@@ -413,9 +416,8 @@ impl App {
             id,
             &profile,
             password,
-            self.desktop_size_px,
+            self.initial_desktop_size(&profile),
             wake,
-            self.clipboard.clone(),
         ) {
             Ok(session) => {
                 self.tabs[idx] = session;
@@ -423,9 +425,6 @@ impl App {
                 self.show_home = false;
                 self.end_capture();
                 self.message = None;
-                self.texture = None;
-                self.texture_tab_id = None;
-                self.clipboard.set_active(Some(id));
             }
             Err(e) => {
                 self.message = Some(format!("重连失败：{e}"));
@@ -446,8 +445,6 @@ impl App {
         }
         self.active_tab = Some(idx);
         self.end_capture();
-        let tab_id = self.tabs[idx].id;
-        self.clipboard.set_active(Some(tab_id));
     }
 
     pub fn close_tab(&mut self, idx: usize) {
@@ -458,30 +455,17 @@ impl App {
         session.close();
         self.active_tab = next_active_after_close(self.tabs.len() + 1, idx, self.active_tab);
         self.end_capture();
-        if self.texture_tab_id == Some(session.id) {
-            self.texture = None;
-            self.texture_tab_id = None;
-        }
-        let active_id = self.active_tab.and_then(|i| self.tabs.get(i)).map(|s| s.id);
-        self.clipboard.set_active(active_id);
         if self.tabs.is_empty() {
             self.show_home = true;
         }
     }
 
-    /// 请求切换全屏（主循环在下一帧执行并回写 fullscreen）。
     pub fn begin_capture(&mut self) {
         self.captured = true;
-        self.captured_at = Some(Instant::now());
     }
 
     pub fn end_capture(&mut self) {
         self.captured = false;
-        self.captured_at = None;
-    }
-
-    pub fn request_toggle_fullscreen(&mut self) {
-        self.fullscreen_request = Some(!self.fullscreen);
     }
 }
 
@@ -493,21 +477,7 @@ impl Default for App {
 
 #[cfg(test)]
 mod tests {
-    use super::{capture_hint_visible, next_active_after_close};
-    use std::time::Instant;
-
-    #[test]
-    fn capture_hint_is_visible_only_for_two_and_a_half_seconds() {
-        let started = Instant::now();
-        assert!(capture_hint_visible(
-            started,
-            started + std::time::Duration::from_secs(2)
-        ));
-        assert!(!capture_hint_visible(
-            started,
-            started + std::time::Duration::from_millis(2500)
-        ));
-    }
+    use super::next_active_after_close;
 
     #[test]
     fn close_active_middle_selects_right_neighbor() {

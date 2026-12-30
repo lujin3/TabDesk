@@ -1,0 +1,953 @@
+// TabDesk 界面：亮色现代风。顶栏即标题栏（macOS 用原生装饰时
+// custom-frame=false，顶栏只剩 tab 行），连接页卡片网格，
+// 远程桌面页等比居中画面 + 断开遮罩。状态与逻辑全在 Rust 侧
+// （src/main.rs 的 Controller + src/app.rs），这里只做呈现与事件转发。
+
+import { LineEdit, CheckBox, ScrollView, ComboBox } from "std-widgets.slint";
+
+export struct TabItem {
+    title: string,
+    // 0 连接中（琥珀）/ 1 已连接（绿）/ 2 已断开或失败（红）
+    status: int,
+}
+
+export struct CardItem {
+    title: string,
+    initial: string,
+    host-line: string,
+    meta-line: string,
+    remembered: bool,
+    is-open: bool,
+    avatar-from: color,
+    avatar-to: color,
+}
+
+component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: 84px;
+    height: 36px;
+    border-radius: 9px;
+    background: touch.pressed ? #2456d6 : touch.has-hover ? #3d78ff : #2f6bff;
+    drop-shadow-blur: 10px;
+    drop-shadow-color: #2f6bff4d;
+    drop-shadow-offset-y: 3px;
+    Text {
+        text: root.text;
+        color: white;
+        font-size: 13.5px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component GhostButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: 84px;
+    height: 36px;
+    border-radius: 9px;
+    background: touch.has-hover ? #eef1f6 : transparent;
+    border-width: 1px;
+    border-color: #dde3ec;
+    Text {
+        text: root.text;
+        color: #3c4a63;
+        font-size: 13.5px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component FieldLabel inherits Text {
+    color: #68738a;
+    font-size: 12.5px;
+}
+
+// 顶栏：logo + 桌面 tab + ＋ + 窗口控制。空白处拖拽移动、双击最大化。
+component TopBar inherits Rectangle {
+    in property <[TabItem]> tabs;
+    in property <int> active-tab;
+    in property <bool> show-home;
+    in property <bool> maximized;
+    in property <bool> custom-frame;
+    in property <bool> fullscreen;
+    callback tab-selected(int);
+    callback tab-closed(int);
+    callback home-closed();
+    callback new-connection();
+    callback drag-window();
+    callback toggle-maximize();
+    callback minimize-window();
+    callback close-window();
+
+    height: 48px;
+    background: #ffffff;
+    // 底部分隔线
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: #e3e8f0;
+    }
+    // 拖拽区垫底，tab/按钮的 TouchArea 在它上面优先命中。
+    drag-area := TouchArea {
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.drag-window();
+            }
+        }
+        double-clicked => { root.toggle-maximize(); }
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 8px;
+        spacing: 8px;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 9px;
+                Image {
+                    width: 28px;
+                    height: 28px;
+                    source: @image-url("../assets/icon.svg");
+                    image-fit: contain;
+                }
+                Text {
+                    text: "TabDesk";
+                    color: #172033;
+                    font-size: 15px;
+                    font-weight: 650;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Rectangle { width: 6px; }
+        for tab[idx] in root.tabs: VerticalLayout {
+            alignment: center;
+            tab-rect := Rectangle {
+                width: tab-title.preferred-width + 52px;
+                height: 34px;
+                border-radius: 9px;
+                background: idx == root.active-tab && !root.show-home ? #eaf1ff
+                    : tab-touch.has-hover ? #f0f3f8 : transparent;
+                tab-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.tab-selected(idx); }
+                }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 6px;
+                    spacing: 7px;
+                    alignment: start;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            background: tab.status == 1 ? #22c55e
+                                : tab.status == 0 ? #f59e0b : #e5484d;
+                        }
+                    }
+                    tab-title := Text {
+                        text: tab.title;
+                        color: idx == root.active-tab && !root.show-home ? #1d4ed8 : #52607a;
+                        font-size: 13px;
+                        font-weight: idx == root.active-tab && !root.show-home ? 600 : 400;
+                        vertical-alignment: center;
+                        max-width: 180px;
+                        overflow: elide;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 20px;
+                            height: 20px;
+                            border-radius: 6px;
+                            background: close-touch.has-hover ? #dde3ec : transparent;
+                            Text {
+                                text: "×";
+                                color: #98a2b3;
+                                font-size: 13px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            close-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.tab-closed(idx); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if root.show-home && root.tabs.length > 0: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: home-title.preferred-width + 44px;
+                height: 34px;
+                border-radius: 9px;
+                background: #eaf1ff;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 6px;
+                    spacing: 7px;
+                    alignment: start;
+                    home-title := Text {
+                        text: "新连接";
+                        color: #1d4ed8;
+                        font-size: 13px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 20px;
+                            height: 20px;
+                            border-radius: 6px;
+                            background: home-close.has-hover ? #dde3ec : transparent;
+                            Text {
+                                text: "×";
+                                color: #98a2b3;
+                                font-size: 13px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            home-close := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.home-closed(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 30px;
+                height: 30px;
+                border-radius: 9px;
+                background: plus-touch.pressed ? #2456d6 : #2f6bff;
+                drop-shadow-blur: 10px;
+                drop-shadow-color: #2f6bff4d;
+                drop-shadow-offset-y: 3px;
+                Text {
+                    text: "＋";
+                    color: white;
+                    font-size: 16px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                plus-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.new-connection(); }
+                }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if root.custom-frame && !root.fullscreen: HorizontalLayout {
+            spacing: 2px;
+            for label[idx] in ["—", root.maximized ? "❐" : "□", "×"]: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 44px;
+                    height: 32px;
+                    border-radius: 7px;
+                    background: win-touch.has-hover
+                        ? (idx == 2 ? #e81123 : #eef1f6) : transparent;
+                    Text {
+                        text: label;
+                        color: win-touch.has-hover && idx == 2 ? white : #52607a;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    win-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if (idx == 0) { root.minimize-window(); }
+                            else if (idx == 1) { root.toggle-maximize(); }
+                            else { root.close-window(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "TabDesk";
+    icon: @image-url("../assets/icon.svg");
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 720px;
+    min-height: 480px;
+    background: #f3f5f9;
+    default-font-family: "Segoe UI, Microsoft YaHei, Noto Sans CJK SC, sans-serif";
+    default-font-size: 14px;
+    no-frame: root.custom-frame;
+
+    in property <[TabItem]> tabs;
+    in property <[CardItem]> cards;
+    in property <int> active-tab: -1;
+    in property <bool> show-home: true;
+    in property <bool> custom-frame: true;
+    in property <bool> fullscreen: false;
+    in property <bool> win-maximized: false;
+    in property <bool> top-revealed: false;
+    in property <string> message: "";
+    in property <string> secret-hint: "";
+    in property <image> desktop-image;
+    in property <int> desktop-w: 0;
+    in property <int> desktop-h: 0;
+    in property <bool> overlay-visible: false;
+    in property <string> overlay-text: "";
+    in property <bool> can-reconnect: false;
+    // 拉伸模式：画面填满窗口不保持比例；否则等比居中。
+    in property <bool> desktop-stretch: false;
+
+    // 新增/编辑表单（双向绑定，打开时由 Rust 填入）
+    in property <bool> form-open: false;
+    in property <string> form-title: "";
+    in-out property <string> form-name;
+    in-out property <string> form-host;
+    in-out property <string> form-port;
+    in-out property <string> form-username;
+    in-out property <string> form-domain;
+    in-out property <bool> form-remember;
+    // 显示设置：模式下拉序号与 Rust DisplayMode::ALL 顺序一致；
+    // 缩放下拉序号对应 100/125/150/175/200%。
+    in-out property <int> form-display-mode: 0;
+    in-out property <string> form-custom-width;
+    in-out property <string> form-custom-height;
+    in-out property <int> form-scale-index: 0;
+    in property <bool> form-remembered: false;
+    in property <string> form-error: "";
+
+    // 密码弹窗
+    in property <bool> password-open: false;
+    in property <string> password-title: "";
+    in property <string> password-subtitle: "";
+    in-out property <string> password-text;
+    in-out property <bool> password-remember;
+
+    callback tab-selected(int);
+    callback tab-closed(int);
+    callback home-closed();
+    callback new-connection();
+    callback card-clicked(int);
+    callback card-edit(int);
+    callback card-delete(int);
+    callback card-new();
+    callback form-save();
+    callback form-cancel();
+    callback form-clear-password();
+    callback password-connect();
+    callback password-cancel();
+    callback reconnect();
+    callback drag-window();
+    callback toggle-maximize();
+    callback minimize-window();
+    callback close-window();
+    callback resize-window(int);
+    // kind: 0 down / 1 up / 2 cancel；button: 0 left / 1 right / 2 middle
+    // / 3 back / 4 forward / 5 other；坐标为中央区逻辑坐标。
+    callback desktop-pointer(int, int, length, length);
+    callback desktop-moved(length, length);
+    callback desktop-scroll(length, length) -> bool;
+    callback key-pressed(KeyEvent) -> bool;
+    callback key-released(KeyEvent) -> bool;
+
+    property <length> bar-h: root.fullscreen ? 0px : 48px;
+    property <length> central-h: root.height - root.bar-h;
+
+    root-focus := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            return root.key-pressed(event) ? accept : reject;
+        }
+        key-released(event) => {
+            return root.key-released(event) ? accept : reject;
+        }
+
+        // 中央区：连接页或远程桌面
+        Rectangle {
+            y: root.bar-h;
+            width: parent.width;
+            height: root.central-h;
+            background: root.show-home ? transparent : #171b22;
+
+            // 连接页
+            if root.show-home: Rectangle {
+                background: @linear-gradient(180deg, #e3ecff 0%, #f3f5f9 45%);
+                property <length> content-w: min(1040px, parent.width - 80px);
+                property <int> columns: max(1, floor((content-w + 16px) / 316px));
+                property <length> grid-w: columns * 300px + (columns - 1) * 16px;
+                property <int> rows: ceil((root.cards.length + 1) / columns);
+                ScrollView {
+                    width: parent.width;
+                    height: parent.height;
+                    content-width: self.width;
+                    content-height: 150px + rows * 148px + 40px;
+                    Rectangle {
+                        width: parent.width;
+                        height: 150px + rows * 148px + 40px;
+                        Text {
+                            x: (parent.width - content-w) / 2;
+                            y: 34px;
+                            text: "连接";
+                            color: #172033;
+                            font-size: 26px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            x: (parent.width - content-w) / 2;
+                            y: 74px;
+                            text: "点击卡片打开远程桌面";
+                            color: #68738a;
+                            font-size: 13.5px;
+                        }
+                        Text {
+                            x: (parent.width + content-w) / 2 - self.preferred-width;
+                            y: 78px;
+                            text: root.cards.length + " 个连接";
+                            color: #98a2b3;
+                            font-size: 12.5px;
+                        }
+                        if root.message != "": Text {
+                            x: (parent.width - content-w) / 2;
+                            y: 104px;
+                            width: content-w;
+                            text: root.message;
+                            color: #c83b47;
+                            font-size: 13px;
+                            overflow: elide;
+                        }
+                        if root.secret-hint != "": Text {
+                            x: (parent.width - content-w) / 2;
+                            y: 124px;
+                            width: content-w;
+                            text: root.secret-hint;
+                            color: #c83b47;
+                            font-size: 13px;
+                            overflow: elide;
+                        }
+                        for card[idx] in root.cards: Rectangle {
+                            x: (parent.width - grid-w) / 2 + mod(idx, columns) * 316px;
+                            y: 150px + floor(idx / columns) * 148px;
+                            width: 300px;
+                            height: 132px;
+                            border-radius: 16px;
+                            background: card-touch.has-hover ? #f7faff : white;
+                            border-width: 1px;
+                            border-color: card.is-open ? #9dbeff : #e6ebf2;
+                            drop-shadow-blur: 18px;
+                            drop-shadow-color: #1e2d5014;
+                            drop-shadow-offset-y: 6px;
+                            card-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root-focus.focus(); root.card-clicked(idx); }
+                            }
+                            VerticalLayout {
+                                padding: 18px;
+                                spacing: 0px;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    alignment: start;
+                                    Rectangle {
+                                        width: 42px;
+                                        height: 42px;
+                                        border-radius: 12px;
+                                        background: @linear-gradient(135deg, card.avatar-from, card.avatar-to);
+                                        drop-shadow-blur: 12px;
+                                        drop-shadow-color: #4f8cff40;
+                                        drop-shadow-offset-y: 4px;
+                                        Text {
+                                            text: card.initial;
+                                            color: white;
+                                            font-size: 17px;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text {
+                                            text: card.title;
+                                            color: #172033;
+                                            font-size: 15.5px;
+                                            font-weight: 650;
+                                            max-width: 170px;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: card.host-line;
+                                            color: #98a2b3;
+                                            font-size: 12.5px;
+                                            max-width: 170px;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    VerticalLayout {
+                                        alignment: start;
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            Text {
+                                                text: "编辑";
+                                                color: edit-touch.has-hover ? #2f6bff : #98a2b3;
+                                                font-size: 12.5px;
+                                                edit-touch := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.card-edit(idx); }
+                                                }
+                                            }
+                                            Text {
+                                                text: "删除";
+                                                color: delete-touch.has-hover ? #c83b47 : #98a2b3;
+                                                font-size: 12.5px;
+                                                delete-touch := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root-focus.focus(); root.card-delete(idx); }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Rectangle { vertical-stretch: 1; }
+                                Rectangle {
+                                    height: 1px;
+                                    background: #eef1f6;
+                                }
+                                HorizontalLayout {
+                                    padding-top: 12px;
+                                    alignment: start;
+                                    Text {
+                                        text: card.meta-line;
+                                        color: #68738a;
+                                        font-size: 12.5px;
+                                        max-width: 190px;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    if card.is-open: Rectangle {
+                                        width: badge-text.preferred-width + 20px;
+                                        height: 22px;
+                                        border-radius: 11px;
+                                        background: #dcfce7;
+                                        badge-text := Text {
+                                            text: "已打开";
+                                            color: #15803d;
+                                            font-size: 11.5px;
+                                            font-weight: 600;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        // 新增连接卡（虚线边框 Slint 不支持，用浅边框+透明底）
+                        Rectangle {
+                            x: (parent.width - grid-w) / 2
+                                + mod(root.cards.length, columns) * 316px;
+                            y: 150px + floor(root.cards.length / columns) * 148px;
+                            width: 300px;
+                            height: 132px;
+                            border-radius: 16px;
+                            background: new-touch.has-hover ? #eaf1ff : transparent;
+                            border-width: 1.5px;
+                            border-color: new-touch.has-hover ? #2f6bff : #c3cad8;
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 6px;
+                                Text {
+                                    text: "＋";
+                                    color: new-touch.has-hover ? #2f6bff : #98a2b3;
+                                    font-size: 24px;
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: "新增连接";
+                                    color: new-touch.has-hover ? #2f6bff : #68738a;
+                                    font-size: 13.5px;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                            new-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.card-new(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 远程桌面页
+            if !root.show-home: Rectangle {
+                property <float> img-scale: min(
+                    parent.width / max(1, root.desktop-w) / 1px,
+                    parent.height / max(1, root.desktop-h) / 1px);
+                Image {
+                    source: root.desktop-image;
+                    width: root.desktop-stretch ? parent.width
+                        : root.desktop-w * img-scale * 1px;
+                    height: root.desktop-stretch ? parent.height
+                        : root.desktop-h * img-scale * 1px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    image-fit: fill;
+                }
+                desktop-touch := TouchArea {
+                    pointer-event(event) => {
+                        root-focus.focus();
+                        root.desktop-pointer(
+                            event.kind == PointerEventKind.down ? 0
+                                : event.kind == PointerEventKind.up ? 1 : 2,
+                            event.button == PointerEventButton.left ? 0
+                                : event.button == PointerEventButton.right ? 1
+                                : event.button == PointerEventButton.middle ? 2
+                                : event.button == PointerEventButton.back ? 3
+                                : event.button == PointerEventButton.forward ? 4 : 5,
+                            self.mouse-x, self.mouse-y);
+                    }
+                    moved => { root.desktop-moved(self.mouse-x, self.mouse-y); }
+                    scroll-event(event) => {
+                        return root.desktop-scroll(event.delta-x, event.delta-y)
+                            ? accept : reject;
+                    }
+                }
+                if root.overlay-visible: Rectangle {
+                    background: #0b0e14b3;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 16px;
+                        Text {
+                            text: root.overlay-text;
+                            color: white;
+                            font-size: 15px;
+                            horizontal-alignment: center;
+                        }
+                        if root.can-reconnect: HorizontalLayout {
+                            alignment: center;
+                            PrimaryButton {
+                                text: "重连";
+                                clicked => { root.reconnect(); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 顶栏（全屏时浮层，鼠标到顶部边缘浮现，不挤压画面）
+        if !root.fullscreen || root.top-revealed: TopBar {
+            y: 0;
+            width: parent.width;
+            tabs: root.tabs;
+            active-tab: root.active-tab;
+            show-home: root.show-home;
+            maximized: root.win-maximized;
+            custom-frame: root.custom-frame;
+            fullscreen: root.fullscreen;
+            tab-selected(idx) => { root-focus.focus(); root.tab-selected(idx); }
+            tab-closed(idx) => { root-focus.focus(); root.tab-closed(idx); }
+            home-closed => { root.home-closed(); }
+            new-connection => { root.new-connection(); }
+            drag-window => { root.drag-window(); }
+            toggle-maximize => { root.toggle-maximize(); }
+            minimize-window => { root.minimize-window(); }
+            close-window => { root.close-window(); }
+        }
+
+        // 新增/编辑弹窗
+        if root.form-open: Rectangle {
+            background: #17203359;
+            TouchArea { } // 吞掉点击，不穿透到下层
+            Rectangle {
+                width: 380px;
+                height: form-layout.preferred-height;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 16px;
+                background: white;
+                drop-shadow-blur: 32px;
+                drop-shadow-color: #17203340;
+                drop-shadow-offset-y: 12px;
+                form-layout := VerticalLayout {
+                    padding: 24px;
+                    spacing: 8px;
+                    Text {
+                        text: root.form-title;
+                        color: #172033;
+                        font-size: 17px;
+                        font-weight: 700;
+                    }
+                    Rectangle { height: 4px; }
+                    FieldLabel { text: "名称"; }
+                    LineEdit {
+                        height: 36px;
+                        text <=> root.form-name;
+                        init => { self.focus(); }
+                    }
+                    FieldLabel { text: "主机"; }
+                    LineEdit {
+                        height: 36px;
+                        text <=> root.form-host;
+                        placeholder-text: "192.168.1.10";
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout {
+                            spacing: 8px;
+                            horizontal-stretch: 2;
+                            FieldLabel { text: "用户名"; }
+                            LineEdit {
+                                height: 36px;
+                                text <=> root.form-username;
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 8px;
+                            horizontal-stretch: 1;
+                            FieldLabel { text: "端口"; }
+                            LineEdit {
+                                height: 36px;
+                                text <=> root.form-port;
+                            }
+                        }
+                    }
+                    FieldLabel { text: "域（可空）"; }
+                    LineEdit {
+                        height: 36px;
+                        text <=> root.form-domain;
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout {
+                            spacing: 8px;
+                            horizontal-stretch: 2;
+                            FieldLabel { text: "分辨率"; }
+                            ComboBox {
+                                height: 36px;
+                                model: ["适应窗口大小", "自定义分辨率（拉伸）",
+                                    "自定义分辨率（固定）", "屏幕分辨率（拉伸）",
+                                    "屏幕分辨率（固定）"];
+                                current-index <=> root.form-display-mode;
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 8px;
+                            horizontal-stretch: 1;
+                            FieldLabel { text: "缩放"; }
+                            ComboBox {
+                                height: 36px;
+                                model: ["100%", "125%", "150%", "175%", "200%"];
+                                current-index <=> root.form-scale-index;
+                            }
+                        }
+                    }
+                    if root.form-display-mode == 1 || root.form-display-mode == 2:
+                    HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout {
+                            spacing: 8px;
+                            FieldLabel { text: "宽度"; }
+                            LineEdit {
+                                height: 36px;
+                                text <=> root.form-custom-width;
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 8px;
+                            FieldLabel { text: "高度"; }
+                            LineEdit {
+                                height: 36px;
+                                text <=> root.form-custom-height;
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 16px;
+                        CheckBox {
+                            text: "记住密码";
+                            checked <=> root.form-remember;
+                        }
+                        if root.form-remembered: Text {
+                            text: "清除记住的密码";
+                            color: clear-touch.has-hover ? #c83b47 : #98a2b3;
+                            font-size: 12.5px;
+                            vertical-alignment: center;
+                            clear-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.form-clear-password(); }
+                            }
+                        }
+                    }
+                    if root.form-error != "": Text {
+                        text: root.form-error;
+                        color: #c83b47;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle { height: 6px; }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 10px;
+                        GhostButton {
+                            text: "取消";
+                            clicked => { root.form-cancel(); }
+                        }
+                        PrimaryButton {
+                            text: "保存";
+                            clicked => { root.form-save(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 密码弹窗
+        if root.password-open: Rectangle {
+            background: #17203359;
+            TouchArea { }
+            Rectangle {
+                width: 380px;
+                height: password-layout.preferred-height;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 16px;
+                background: white;
+                drop-shadow-blur: 32px;
+                drop-shadow-color: #17203340;
+                drop-shadow-offset-y: 12px;
+                password-layout := VerticalLayout {
+                    padding: 24px;
+                    spacing: 8px;
+                    Text {
+                        text: root.password-title;
+                        color: #172033;
+                        font-size: 17px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: root.password-subtitle;
+                        color: #68738a;
+                        font-size: 12.5px;
+                        overflow: elide;
+                    }
+                    Rectangle { height: 4px; }
+                    FieldLabel { text: "密码"; }
+                    LineEdit {
+                        height: 36px;
+                        input-type: password;
+                        text <=> root.password-text;
+                        init => { self.focus(); }
+                        accepted => { root.password-connect(); }
+                    }
+                    CheckBox {
+                        text: "记住密码";
+                        checked <=> root.password-remember;
+                    }
+                    if root.secret-hint != "": Text {
+                        text: root.secret-hint;
+                        color: #c83b47;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle { height: 6px; }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 10px;
+                        GhostButton {
+                            text: "取消";
+                            clicked => { root.password-cancel(); }
+                        }
+                        PrimaryButton {
+                            text: "连接";
+                            clicked => { root.password-connect(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 无装饰窗口的边缘缩放把手（方向编码见 Rust 侧）
+        if root.custom-frame && !root.fullscreen && !root.win-maximized: Rectangle {
+            TouchArea {
+                x: 0; y: 0; width: parent.width; height: 6px;
+                mouse-cursor: ns-resize;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) { root.resize-window(0); }
+                }
+            }
+            TouchArea {
+                x: 0; y: parent.height - 6px; width: parent.width; height: 6px;
+                mouse-cursor: ns-resize;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) { root.resize-window(1); }
+                }
+            }
+            TouchArea {
+                x: 0; y: 0; width: 6px; height: parent.height;
+                mouse-cursor: ew-resize;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) { root.resize-window(2); }
+                }
+            }
+            TouchArea {
+                x: parent.width - 6px; y: 0; width: 6px; height: parent.height;
+                mouse-cursor: ew-resize;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) { root.resize-window(3); }
+                }
+            }
+            TouchArea {
+                x: 0; y: 0; width: 12px; height: 12px;
+                mouse-cursor: nwse-resize;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) { root.resize-window(4); }
+                }
+            }
+            TouchArea {
+                x: parent.width - 12px; y: 0; width: 12px; height: 12px;
+                mouse-cursor: nesw-resize;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) { root.resize-window(5); }
+                }
+            }
+            TouchArea {
+                x: 0; y: parent.height - 12px; width: 12px; height: 12px;
+                mouse-cursor: nesw-resize;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) { root.resize-window(6); }
+                }
+            }
+            TouchArea {
+                x: parent.width - 12px; y: parent.height - 12px;
+                width: 12px; height: 12px;
+                mouse-cursor: nwse-resize;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) { root.resize-window(7); }
+                }
+            }
+        }
+    }
+}

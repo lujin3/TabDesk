@@ -3,5 +3,6 @@ Type=Application
 Name=TabDesk
 Comment=Multi-tab remote desktop manager
 Exec=tabdesk
+Icon=tabdesk
 Terminal=false
 Categories=Network;RemoteAccess;

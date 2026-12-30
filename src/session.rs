@@ -44,9 +44,8 @@ fn client_name() -> String {
     "TabDesk".to_owned()
 }
 
-use crate::clipboard::ClipboardHub;
 use crate::keymap;
-use crate::profile::ConnectionProfile;
+use crate::profile::{ConnectionProfile, device_scale_factor};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionStatus {
@@ -111,7 +110,6 @@ pub struct Session {
     input: RdpInputSender,
     input_db: Database,
     pub shared: Arc<Mutex<SharedState>>,
-    clipboard: ClipboardHub,
     /// 会话线程句柄；断开/重连/关闭时交给回收线程 join，
     /// 不在 UI 线程上等，避免界面卡住。
     thread: Option<std::thread::JoinHandle<()>>,
@@ -126,7 +124,6 @@ impl Session {
         password: &str,
         desktop_size: (u16, u16),
         wake: Arc<dyn Fn() + Send + Sync>,
-        clipboard: ClipboardHub,
     ) -> anyhow::Result<Self> {
         let mut builder = ConfigBuilder::new()
             .with_destination(Destination::from_parts(profile.host.clone(), profile.port))
@@ -134,6 +131,10 @@ impl Session {
             .with_password(password.to_owned())
             .with_desktop_width(desktop_size.0.max(320))
             .with_desktop_height(desktop_size.1.max(240))
+            // 显示缩放：desktop scale factor 用用户选的百分比，
+            // device scale factor 只允许 100/140/180，按档映射。
+            .with_desktop_scale_factor(profile.scale_percent.clamp(100, 500))
+            .with_device_scale_factor(device_scale_factor(profile.scale_percent))
             // IronRDP 必填的客户端标识，缺了 build() 直接报错。
             .with_client_build(1)
             .with_client_dir(
@@ -144,8 +145,20 @@ impl Session {
             )
             .with_platform(platform_type())
             .with_client_name(client_name())
-            // 文本剪贴板重定向，后端是共享 hub 的自有实现（见 clipboard.rs）。
-            .with_clipboard(ClipboardType::Enable);
+            // 原生剪贴板后端：文本+文件复制粘贴（FileGroupDescriptor/
+            // FileContents），与 ironrdp-viewer 一致。多标签时每个会话
+            // 各自监听系统剪贴板，本地复制会广播到所有标签。
+            .with_clipboard(ClipboardType::Enable)
+            // 与常规 RDP 客户端一致的通道开关（多为上游默认值，
+            // 显式写明防上游改默认）：声音开、设备重定向开
+            // （打印机/串并口/智能卡），驱动器不共享（默认无选中，
+            // 不擅自共享本地磁盘）。
+            .with_sound(true)
+            .with_rdpdr(true)
+            .with_printers(true)
+            .with_ports(true)
+            .with_smartcard(true)
+            .with_server_pointer(true);
         if !profile.domain.trim().is_empty() {
             builder = builder.with_domain(profile.domain.clone());
         }
@@ -154,9 +167,6 @@ impl Session {
         let (output_sender, mut output_receiver) = output_channel(64);
         let client = RdpClient::new(config, output_sender);
         let input = client.input_sender();
-        clipboard.register(id, input.clone());
-        let client =
-            client.with_cliprdr_backend_factory(clipboard.backend_factory(id, input.clone()));
 
         let shared = Arc::new(Mutex::new(SharedState::default()));
         let shared_for_task = Arc::clone(&shared);
@@ -218,7 +228,6 @@ impl Session {
                                     true
                                 }
                                 // 指针形状/位置、RAIL 等事件暂不处理。
-                                // 剪贴板走 CLIPRDR 后端回调，不经这里。
                                 _ => false,
                             }
                         };
@@ -239,7 +248,6 @@ impl Session {
             input,
             input_db: Database::new(),
             shared,
-            clipboard,
             thread: Some(thread),
         })
     }
@@ -306,7 +314,6 @@ impl Session {
     pub fn disconnect(&mut self) {
         self.release_all();
         let _ = self.input.try_send(RdpInputEvent::Close);
-        self.clipboard.unregister(self.id);
         self.reap_thread();
         let mut state = self.shared.lock().expect("shared state poisoned");
         if !state.status.is_terminal() {
@@ -314,7 +321,7 @@ impl Session {
         }
     }
 
-    /// 关闭标签时用：断开并注销剪贴板。
+    /// 关闭标签时用。
     pub fn close(&mut self) {
         self.disconnect();
     }

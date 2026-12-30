@@ -13,20 +13,19 @@ path = "src/main.rs"
 # RDP 引擎：版本锁定。
 # client = ironrdp-client 引擎，rustls = TLS 后端（必须选一个），
 # input = Scancode/Operation/Database，pdu = FastPath 等协议类型，
-# cliprdr = 剪贴板通道类型，client-clipboard = 启用 CLIPRDR 通道
-# （本地剪贴板后端由 src/clipboard.rs 自己实现，见该文件说明）。
-ironrdp = { version = "=0.19.0", features = ["client", "rustls", "input", "pdu", "cliprdr", "client-clipboard"] }
+# client-clipboard = 原生剪贴板后端（文本+文件复制粘贴，与
+# ironrdp-viewer 一致）；client-sound = 声音重定向；
+# client-rdpdr/client-smartcard = 设备/智能卡重定向。
+ironrdp = { version = "=0.19.0", features = ["client", "rustls", "input", "pdu", "cliprdr", "client-clipboard", "client-sound", "client-rdpdr", "client-smartcard"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 smallvec = "1"
 
-# 窗口与界面：自己掌控 winit 事件循环（桌面区聚焦时截获原始输入），
-# egui 只负责连接管理/标签栏等管理 UI，画面走 egui-wgpu 纹理。
-winit = "0.30.13"
-egui = "=0.38.1"
-egui-winit = "=0.38.1"
-egui-wgpu = "=0.38.1"
-wgpu = "30"
-pollster = "0.4"
+# 窗口与界面：Slint 声明式 UI（ui/app.slint，build.rs 编译），
+# backend-winit 提供窗口/拖拽/缩放等原生能力，渲染走默认后端。
+slint = { version = "1.19", features = ["backend-winit"] }
+# 只为拿 winit Window 做拖拽移动/边缘缩放（WinitWindowAccessor），
+# 版本须与 slint 1.19 内部一致。
+i-slint-backend-winit = "=1.19.1"
 
 # 配置持久化
 serde = { version = "1", features = ["derive"] }
@@ -36,9 +35,6 @@ directories = "6"
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-
-# 本地剪贴板文本读写（剪贴板重定向的本地一侧；只要文本，不要图片）。
-arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 
 # 记住密码：存系统钥匙串，feature 按平台选（见 src/secret.rs）。
 # keyring 3.6 是当前稳定线（5.x 还是 alpha）。
@@ -57,3 +53,7 @@ keyring = { version = "3.6", default-features = false, features = ["async-secret
 # 更容易被浏览器/杀软启发式拦截。
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
+
+[build-dependencies]
+slint-build = "1.19"
+resvg = "0.45"
