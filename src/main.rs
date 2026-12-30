@@ -41,7 +41,7 @@ slint::include_modules!();
 
 /// macOS 保留原生装饰（红绿灯），其余平台顶栏即标题栏。
 const CUSTOM_FRAME: bool = !cfg!(target_os = "macos");
-const BAR_HEIGHT: f32 = 48.0;
+const BAR_HEIGHT: f32 = 36.0;
 
 struct Controller {
     app: App,
@@ -668,12 +668,24 @@ fn avatar_colors(id: &str) -> (Color, Color) {
 }
 
 fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "tabdesk=info".into()),
-        )
-        .init();
+    // 日志同时写文件（配置目录 tabdesk.log），release 版无控制台也能排查；
+    // 剪贴板相关模块默认 debug，方便定位文件复制问题。
+    let log_file = directories::ProjectDirs::from("", "", "TabDesk").and_then(|dirs| {
+        let dir = dirs.config_dir().to_path_buf();
+        std::fs::create_dir_all(&dir).ok()?;
+        std::fs::File::create(dir.join("tabdesk.log")).ok()
+    });
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        "tabdesk=info,ironrdp_client=info,ironrdp_cliprdr=debug,ironrdp_cliprdr_native=debug".into()
+    });
+    match log_file {
+        Some(file) => tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_writer(std::sync::Mutex::new(file))
+            .with_ansi(false)
+            .init(),
+        None => tracing_subscriber::fmt().with_env_filter(filter).init(),
+    }
 
     let ui = AppWindow::new()?;
     ui.set_custom_frame(CUSTOM_FRAME);
