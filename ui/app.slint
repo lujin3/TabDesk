@@ -90,7 +90,7 @@ component TopBar inherits Rectangle {
     callback minimize-window();
     callback close-window();
 
-    height: 48px;
+    height: 40px;
     background: #ffffff;
     // 底部分隔线
     Rectangle {
@@ -117,8 +117,8 @@ component TopBar inherits Rectangle {
             HorizontalLayout {
                 spacing: 9px;
                 Image {
-                    width: 28px;
-                    height: 28px;
+                    width: 24px;
+                    height: 24px;
                     source: @image-url("../assets/icon.svg");
                     image-fit: contain;
                 }
@@ -136,7 +136,7 @@ component TopBar inherits Rectangle {
             alignment: center;
             tab-rect := Rectangle {
                 width: 176px;
-                height: 34px;
+                height: 30px;
                 border-radius: 9px;
                 background: idx == root.active-tab && !root.show-home ? #eaf1ff
                     : tab-touch.has-hover ? #f0f3f8 : transparent;
@@ -195,7 +195,7 @@ component TopBar inherits Rectangle {
             alignment: center;
             Rectangle {
                 width: 112px;
-                height: 34px;
+                height: 30px;
                 border-radius: 9px;
                 background: #eaf1ff;
                 HorizontalLayout {
@@ -236,8 +236,8 @@ component TopBar inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Rectangle {
-                width: 30px;
-                height: 30px;
+                width: 28px;
+                height: 28px;
                 border-radius: 9px;
                 background: plus-touch.pressed ? #2456d6 : #2f6bff;
                 drop-shadow-blur: 10px;
@@ -263,7 +263,7 @@ component TopBar inherits Rectangle {
                 alignment: center;
                 Rectangle {
                     width: 44px;
-                    height: 32px;
+                    height: 28px;
                     border-radius: 7px;
                     background: win-touch.has-hover
                         ? (idx == 2 ? #e81123 : #eef1f6) : transparent;
