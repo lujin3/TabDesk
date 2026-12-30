@@ -148,6 +148,9 @@ pub struct App {
     pub secret_store: Box<dyn SecretStore>,
     /// 已确认钥匙串里有密码的连接 id（启动时查一次，之后随存/删更新）。
     pub remembered: HashSet<String>,
+    /// remembered 是否已探测（启动时不查钥匙串，窗口显示后首次
+    /// refresh 再查，避免冷启动被钥匙串拖慢）。
+    pub remembered_probed: bool,
     /// 钥匙串不可用时的说明（界面提示，降级为每次手动输入）。
     pub secret_unavailable: Option<String>,
 
@@ -177,20 +180,6 @@ impl App {
             .and_then(|path| ProfileStore::load_from(path).ok())
             .unwrap_or_default();
         let secret_store = default_store();
-        let mut remembered = HashSet::new();
-        let mut secret_unavailable = None;
-        for profile in &store.profiles {
-            match secret_store.get(&profile.id) {
-                Ok(Some(_)) => {
-                    remembered.insert(profile.id.clone());
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    secret_unavailable = Some(format!("系统钥匙串不可用，密码需每次输入：{e}"));
-                    break;
-                }
-            }
-        }
         Self {
             store,
             config_path,
@@ -202,8 +191,9 @@ impl App {
             password_prompt: None,
             password_input: String::new(),
             secret_store,
-            remembered,
-            secret_unavailable,
+            remembered: HashSet::new(),
+            remembered_probed: false,
+            secret_unavailable: None,
             fullscreen: false,
             remember_pref: HashSet::new(),
             captured: false,
@@ -226,6 +216,27 @@ impl App {
         self.tabs.get_mut(idx)
     }
 
+    /// 探测哪些连接在钥匙串里存了密码（只查一次，窗口显示后调用）。
+    pub fn probe_remembered(&mut self) {
+        if self.remembered_probed {
+            return;
+        }
+        self.remembered_probed = true;
+        for profile in &self.store.profiles {
+            match self.secret_store.get(&profile.id) {
+                Ok(Some(_)) => {
+                    self.remembered.insert(profile.id.clone());
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    self.secret_unavailable =
+                        Some(format!("系统钥匙串不可用，密码需每次输入：{e}"));
+                    break;
+                }
+            }
+        }
+    }
+
     /// 请求连接：钥匙串里有密码就直接连，没有就弹密码框。
     pub fn request_connect(&mut self, profile_id: &str, wake: &Arc<dyn Fn() + Send + Sync>) {
         let Some(profile) = self
@@ -237,6 +248,7 @@ impl App {
         else {
             return;
         };
+        self.probe_remembered();
         if self.remembered.contains(profile_id) {
             match self.secret_store.get(profile_id) {
                 Ok(Some(password)) => {

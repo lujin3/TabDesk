@@ -22,7 +22,9 @@ smallvec = "1"
 
 # 窗口与界面：Slint 声明式 UI（ui/app.slint，build.rs 编译），
 # backend-winit 提供窗口/拖拽/缩放等原生能力，渲染走默认后端。
-slint = { version = "1.19", features = ["backend-winit"] }
+# default-features 关掉 system-tray/compat-1-2/software 渲染器等用不上的
+# 默认 feature，减小体积与启动初始化；渲染走 FemtoVG(OpenGL)。
+slint = { version = "1.19", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "accessibility", "compat-1-2"] }
 # 只为拿 winit Window 做拖拽移动/边缘缩放（WinitWindowAccessor），
 # 版本须与 slint 1.19 内部一致。
 i-slint-backend-winit = "=1.19.1"
@@ -62,3 +64,11 @@ winresource = "0.1"
 [build-dependencies]
 slint-build = "1.19"
 resvg = "0.45"
+
+# 发布优化：减小 exe 体积、加快冷启动（杀软扫描与加载都更快）。
+# panic 不改 abort：依赖里可能有 catch_unwind，收益小风险大。
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

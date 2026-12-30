@@ -149,6 +149,8 @@ impl Controller {
     /// 同步界面状态：签名变了才重建 tab/卡片模型；画面帧按版本更新；
     /// 顺带做resize 防抖到期与自适应尺寸检查。
     fn refresh(&mut self, ui: &AppWindow) {
+        // 钥匙串探测延后到窗口显示后的首次刷新，不拖冷启动。
+        self.app.probe_remembered();
         // Windows 无边框窗口圆角：winit 窗口就绪后设置一次。
         if !self.corner_applied {
             self.corner_applied = apply_window_corner(ui);
