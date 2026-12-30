@@ -372,7 +372,7 @@ export component AppWindow inherits Window {
     callback key-pressed(KeyEvent) -> bool;
     callback key-released(KeyEvent) -> bool;
 
-    property <length> bar-h: root.fullscreen ? 0px : 48px;
+    property <length> bar-h: root.fullscreen ? 0px : 36px;
     property <length> central-h: root.height - root.bar-h;
 
     root-focus := FocusScope {
