@@ -165,7 +165,7 @@ component TopBar inherits Rectangle {
                         font-size: 13px;
                         font-weight: idx == root.active-tab && !root.show-home ? 600 : 400;
                         vertical-alignment: center;
-                        max-width: 180px;
+                        horizontal-stretch: 1;
                         overflow: elide;
                     }
                     VerticalLayout {
@@ -209,6 +209,7 @@ component TopBar inherits Rectangle {
                         font-size: 13px;
                         font-weight: 600;
                         vertical-alignment: center;
+                        horizontal-stretch: 1;
                     }
                     VerticalLayout {
                         alignment: center;
