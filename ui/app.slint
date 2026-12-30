@@ -111,7 +111,7 @@ component TopBar inherits Rectangle {
         padding-left: 14px;
         padding-right: 8px;
         spacing: 8px;
-        alignment: start;
+        alignment: stretch;
         VerticalLayout {
             alignment: center;
             HorizontalLayout {
@@ -135,7 +135,7 @@ component TopBar inherits Rectangle {
         for tab[idx] in root.tabs: VerticalLayout {
             alignment: center;
             tab-rect := Rectangle {
-                width: tab-title.preferred-width + 52px;
+                width: 176px;
                 height: 34px;
                 border-radius: 9px;
                 background: idx == root.active-tab && !root.show-home ? #eaf1ff
@@ -194,7 +194,7 @@ component TopBar inherits Rectangle {
         if root.show-home && root.tabs.length > 0: VerticalLayout {
             alignment: center;
             Rectangle {
-                width: home-title.preferred-width + 44px;
+                width: 112px;
                 height: 34px;
                 border-radius: 9px;
                 background: #eaf1ff;
