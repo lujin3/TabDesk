@@ -7415,6 +7415,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "winit",
  "winresource",
 ]
 

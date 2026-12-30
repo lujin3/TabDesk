@@ -41,7 +41,7 @@ slint::include_modules!();
 
 /// macOS 保留原生装饰（红绿灯），其余平台顶栏即标题栏。
 const CUSTOM_FRAME: bool = !cfg!(target_os = "macos");
-const BAR_HEIGHT: f32 = 36.0;
+const BAR_HEIGHT: f32 = 32.0;
 
 struct Controller {
     app: App,
@@ -65,6 +65,10 @@ struct Controller {
     synced_password: Option<String>,
     /// 修饰键按下状态跟踪（成对转发，见 keymap::ModifierTracker）。
     modifiers: keymap::ModifierTracker,
+    /// winit 原始事件跟踪的修饰键状态（本地快捷键判定用）。
+    key_mods: (bool, bool, bool), // ctrl, alt, shift
+    /// 连接页侧边栏过滤：0 全部连接 / 1 已打开。
+    home_filter: i32,
 }
 
 impl Controller {
@@ -83,6 +87,8 @@ impl Controller {
             synced_form: None,
             synced_password: None,
             modifiers: keymap::ModifierTracker::default(),
+            key_mods: (false, false, false),
+            home_filter: 0,
         }
     }
 
@@ -146,6 +152,7 @@ impl Controller {
         let size = ui.window().size();
         let logical_w = size.width as f32 / scale;
         let logical_h = size.height as f32 / scale;
+        self.app.fullscreen = ui.window().is_fullscreen();
         let bar_h = if self.app.fullscreen { 0.0 } else { BAR_HEIGHT };
         self.central_size = (logical_w, (logical_h - bar_h).max(1.0));
         let desktop_px = (
@@ -156,7 +163,6 @@ impl Controller {
             self.app.desktop_size_px = desktop_px;
             self.schedule_remote_resize();
         }
-        self.app.fullscreen = ui.window().is_fullscreen();
         // 本机屏幕分辨率（窗口所在显示器）；拿不到时保持上次的值，
         // 「屏幕分辨率」模式退回近似尺寸。
         if let Some(Some(monitor_size)) = ui
@@ -210,8 +216,9 @@ impl Controller {
 
     fn state_signature(&self, ui: &AppWindow) -> String {
         let mut sig = format!(
-            "home={} active={:?} fs={} max={} msg={:?} secret={:?} form={} pw={}",
+            "home={} filter={} active={:?} fs={} max={} msg={:?} secret={:?} form={} pw={}",
             self.app.show_home,
+            self.home_filter,
             self.app.active_tab,
             self.app.fullscreen,
             ui.window().is_maximized(),
@@ -255,6 +262,7 @@ impl Controller {
         ui.set_tabs(ModelRc::new(VecModel::from(tabs)));
         ui.set_active_tab(self.app.active_tab.map_or(-1, |i| i as i32));
         ui.set_show_home(self.app.show_home);
+        ui.set_home_filter(self.home_filter);
         ui.set_fullscreen(self.app.fullscreen);
         ui.set_win_maximized(ui.window().is_maximized());
         ui.set_message(self.app.message.clone().unwrap_or_default().into());
@@ -281,7 +289,7 @@ impl Controller {
             self.app
                 .active_tab
                 .and_then(|i| self.app.tabs.get(i))
-                .is_some_and(|session| session.profile.display_mode.is_stretch()),
+                .is_some_and(|session| session.profile.display_mode.fills_central()),
         );
         ui.set_overlay_visible(overlay_visible);
         ui.set_overlay_text(overlay_text.into());
@@ -292,7 +300,12 @@ impl Controller {
             .store
             .profiles
             .iter()
-            .map(|profile| {
+            .enumerate()
+            .filter(|(_, profile)| {
+                // 侧边栏「已打开」只显示已开标签的连接。
+                self.home_filter != 1 || self.app.tabs.iter().any(|t| t.profile.id == profile.id)
+            })
+            .map(|(profile_index, profile)| {
                 let remembered = self.app.remembered.contains(&profile.id);
                 let account = if profile.domain.trim().is_empty() {
                     profile.username.clone()
@@ -308,6 +321,7 @@ impl Controller {
                 };
                 let (from, to) = avatar_colors(&profile.id);
                 CardItem {
+                    profile_index: profile_index as i32,
                     title: profile.title().to_owned().into(),
                     initial: profile
                         .title()
@@ -341,7 +355,7 @@ impl Controller {
         // 绘制矩形按桌面尺寸等比居中（与 .slint 里 Image 的算法一致）。
         if let Some((dw, dh)) = desktop_size {
             let (cw, ch) = self.central_size;
-            if session.profile.display_mode.is_stretch() {
+            if session.profile.display_mode.fills_central() {
                 // 拉伸：画面填满中央区，鼠标按拉伸后矩形映射。
                 self.image_rect = Some((0.0, 0.0, cw, ch));
             } else {
@@ -461,6 +475,77 @@ impl Controller {
             }
             None => self.synced_password = None,
         }
+    }
+
+    /// winit 原始键盘事件（Slint 之前拦截，与 ironrdp-viewer 同路：
+    /// PhysicalKey 直接映射 scancode 转发）。返回 true 表示已消费、
+    /// 不再给 Slint。捕获时全部转发（本地快捷键除外）；未捕获时
+    /// 只拦本地快捷键，其余放行给 Slint 表单等。
+    fn handle_winit_key(
+        &mut self,
+        ui: &AppWindow,
+        code: winit::keyboard::KeyCode,
+        pressed: bool,
+    ) -> bool {
+        use winit::keyboard::KeyCode::*;
+        match code {
+            ControlLeft | ControlRight => self.key_mods.0 = pressed,
+            AltLeft | AltRight => self.key_mods.1 = pressed,
+            ShiftLeft | ShiftRight => self.key_mods.2 = pressed,
+            _ => {}
+        }
+        let (ctrl, alt, shift) = self.key_mods;
+        let dialog_open = self.app.form.is_some() || self.app.password_prompt.is_some();
+
+        // 本地快捷键（与 classify_key 同规则）。
+        if pressed && ctrl && alt && code == Enter {
+            let target = !self.app.fullscreen;
+            self.set_fullscreen(ui, target);
+            return true;
+        }
+        if self.app.captured {
+            if pressed && ctrl && alt && code == End {
+                if let Some(session) = self.app.active_session() {
+                    session.send_ctrl_alt_del();
+                }
+                return true;
+            }
+            if pressed && code == Escape && !ctrl && !alt && !shift {
+                self.exit_capture();
+                self.refresh(ui);
+                return true;
+            }
+            // 捕获：物理键直达远程，Alt+Tab/Win 键等系统组合也一样。
+            if let Some(scancode) = keymap::map_key_code(code)
+                && let Some(session) = self.app.active_session()
+            {
+                session.send_operations([if pressed {
+                    Operation::KeyPressed(scancode)
+                } else {
+                    Operation::KeyReleased(scancode)
+                }]);
+            }
+            return true;
+        }
+        if pressed && code == F11 && !dialog_open {
+            let target = !self.app.fullscreen;
+            self.set_fullscreen(ui, target);
+            return true;
+        }
+        if pressed && code == Escape && !ctrl && !alt && !shift {
+            if dialog_open {
+                self.app.form = None;
+                self.app.password_prompt = None;
+                self.app.password_input.clear();
+                self.refresh(ui);
+                return true;
+            }
+            if self.app.fullscreen {
+                self.set_fullscreen(ui, false);
+                return true;
+            }
+        }
+        false
     }
 
     /// 键盘事件（pressed=true/false）。返回 true 表示已消费。
@@ -650,12 +735,12 @@ impl Controller {
 /// 头像渐变色：按连接 id 哈希选一组。
 fn avatar_colors(id: &str) -> (Color, Color) {
     const PAIRS: [(u8, u8, u8, u8, u8, u8); 6] = [
-        (0x4f, 0x8c, 0xff, 0x7c, 0x5c, 0xff),
-        (0x34, 0xd3, 0x99, 0x0e, 0xa5, 0xa4),
-        (0xf5, 0x9e, 0x0b, 0xef, 0x44, 0x44),
-        (0x06, 0xb6, 0xd4, 0x3b, 0x82, 0xf6),
-        (0xec, 0x48, 0x99, 0x8b, 0x5c, 0xf6),
-        (0x84, 0xcc, 0x16, 0x14, 0xb8, 0xa6),
+        (0x00, 0x71, 0xe3, 0xaf, 0x52, 0xde),
+        (0x34, 0xc7, 0x59, 0x30, 0xb0, 0xc7),
+        (0xff, 0x95, 0x00, 0xff, 0x5f, 0x57),
+        (0x30, 0xb0, 0xc7, 0x00, 0x71, 0xe3),
+        (0xff, 0x2d, 0x55, 0xaf, 0x52, 0xde),
+        (0x28, 0xc8, 0x40, 0x34, 0xc7, 0x59),
     ];
     let hash = id
         .bytes()
@@ -667,39 +752,73 @@ fn avatar_colors(id: &str) -> (Color, Color) {
     )
 }
 
-fn main() -> anyhow::Result<()> {
-    // 日志同时写文件（配置目录 tabdesk.log），release 版无控制台也能排查；
-    // 剪贴板相关模块默认 debug，方便定位文件复制问题。
-    let log_file = directories::ProjectDirs::from("", "", "TabDesk").and_then(|dirs| {
-        let dir = dirs.config_dir().to_path_buf();
-        std::fs::create_dir_all(&dir).ok()?;
-        std::fs::File::create(dir.join("tabdesk.log")).ok()
-    });
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        "tabdesk=info,ironrdp_client=info,ironrdp_cliprdr=debug,ironrdp_cliprdr_native=debug".into()
-    });
-    match log_file {
-        Some(file) => tracing_subscriber::fmt()
-            .with_env_filter(filter)
-            .with_writer(std::sync::Mutex::new(file))
-            .with_ansi(false)
-            .init(),
-        None => tracing_subscriber::fmt().with_env_filter(filter).init(),
+/// winit 事件拦截器：在 Slint 之前拿到原始键盘事件。
+struct KeyInterceptor {
+    controller: Rc<RefCell<Controller>>,
+    ui: Rc<RefCell<Option<slint::Weak<AppWindow>>>>,
+}
+
+impl i_slint_backend_winit::CustomApplicationHandler for KeyInterceptor {
+    fn window_event(
+        &mut self,
+        _event_loop: &winit::event_loop::ActiveEventLoop,
+        _window_id: winit::window::WindowId,
+        _winit_window: Option<&winit::window::Window>,
+        _slint_window: Option<&slint::Window>,
+        event: &winit::event::WindowEvent,
+    ) -> i_slint_backend_winit::EventResult {
+        if let winit::event::WindowEvent::KeyboardInput { event, .. } = event
+            && let winit::keyboard::PhysicalKey::Code(code) = event.physical_key
+            && let Some(ui) = self.ui.borrow().as_ref().and_then(|weak| weak.upgrade())
+            && self.controller.borrow_mut().handle_winit_key(
+                &ui,
+                code,
+                event.state == winit::event::ElementState::Pressed,
+            )
+        {
+            return i_slint_backend_winit::EventResult::PreventDefault;
+        }
+        i_slint_backend_winit::EventResult::Propagate
     }
+}
+
+fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "tabdesk=info".into()),
+        )
+        .init();
+
+    // 先建 Controller 并注册 winit 事件拦截后端，再建窗口。
+    let ui_slot: Rc<RefCell<Option<slint::Weak<AppWindow>>>> = Rc::new(RefCell::new(None));
+    let wake_slot: Arc<std::sync::Mutex<Option<slint::Weak<AppWindow>>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let wake: Arc<dyn Fn() + Send + Sync> = {
+        let wake_slot = Arc::clone(&wake_slot);
+        Arc::new(move || {
+            let weak = wake_slot.lock().expect("wake slot poisoned").clone();
+            // 唤醒事件循环即可：16ms 定时器负责真正刷新。
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(weak) = weak {
+                    let _ = weak.upgrade();
+                }
+            });
+        })
+    };
+    let controller = Rc::new(RefCell::new(Controller::new(Arc::clone(&wake))));
+    let backend = i_slint_backend_winit::Backend::builder()
+        .with_custom_application_handler(Box::new(KeyInterceptor {
+            controller: Rc::clone(&controller),
+            ui: Rc::clone(&ui_slot),
+        }))
+        .build()?;
+    slint::platform::set_platform(Box::new(backend))?;
 
     let ui = AppWindow::new()?;
     ui.set_custom_frame(CUSTOM_FRAME);
-
-    // 会话线程唤醒：切回事件循环刷新界面。
-    let weak = ui.as_weak();
-    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-        let weak = weak.clone();
-        // 唤醒事件循环即可：16ms 定时器负责真正刷新。
-        let _ = slint::invoke_from_event_loop(move || {
-            let _ = weak.upgrade();
-        });
-    });
-    let controller = Rc::new(RefCell::new(Controller::new(Arc::clone(&wake))));
+    *ui_slot.borrow_mut() = Some(ui.as_weak());
+    *wake_slot.lock().expect("wake slot poisoned") = Some(ui.as_weak());
 
     // 定时器兜底：resize 防抖、状态签名检查。
     let timer = slint::Timer::default();
@@ -777,6 +896,10 @@ fn main() -> anyhow::Result<()> {
         if let Some(profile) = c.app.store.profiles.get(idx as usize).cloned() {
             c.app.delete_profile(&profile.id);
         }
+        c.refresh(&ui);
+    });
+    on!(on_sidebar_selected, |c, ui, filter| {
+        c.home_filter = filter;
         c.refresh(&ui);
     });
     on!(on_card_new, |c, ui| {

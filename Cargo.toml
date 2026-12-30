@@ -26,6 +26,9 @@ slint = { version = "1.19", features = ["backend-winit"] }
 # 只为拿 winit Window 做拖拽移动/边缘缩放（WinitWindowAccessor），
 # 版本须与 slint 1.19 内部一致。
 i-slint-backend-winit = "=1.19.1"
+# 原始键盘事件拦截（CustomApplicationHandler），版本与
+# i-slint-backend-winit 1.19.1 内部一致。
+winit = { version = "=0.30.13", default-features = false, features = ["rwh_06"] }
 
 # 配置持久化
 serde = { version = "1", features = ["derive"] }

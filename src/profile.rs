@@ -31,6 +31,13 @@ impl DisplayMode {
         matches!(self, Self::CustomStretch | Self::ScreenStretch)
     }
 
+    /// 画面是否填满中央区（无黑边）：拉伸模式，以及适应窗口模式
+    /// （远程尺寸本就按中央区请求，填满只消除取整/服务端微调
+    /// 造成的细黑边；服务端拒绝动态分辨率时会有轻微拉伸）。
+    pub fn fills_central(self) -> bool {
+        self.is_stretch() || self.follows_window()
+    }
+
     /// 是否随窗口尺寸自适应（发 Resize）。
     pub fn follows_window(self) -> bool {
         matches!(self, Self::FitWindow)
